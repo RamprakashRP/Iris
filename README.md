@@ -25,15 +25,17 @@ Ray-Ban Meta Gen 2 ──Bluetooth──▶ Samsung S26 Ultra (Iris APK) ──W
 
 ---
 
-## Features (Module 1 MVP)
+## Features (Modules 1 & 2)
 
 - **100% Windows + Android Native:** No Mac, no Xcode, no iPhone, and no 7-day Apple sideload expiry.
-- **Meta Wearables DAT SDK `1.1.1`:** Uses Maven Central artifacts (`mwdat-core`, `mwdat-camera`, `mwdat-mockdevice`) with Developer Mode support.
-- **On-Demand Glasses Vision:** Camera stays off until you tap **Talk + See** or say vision words (*"this"*, *"look"*, *"read"*, *"what am I looking at"*), fixes EXIF orientation, compresses JPEG frames, and auto-sleeps after 20s idle to protect glasses battery.
-- **Samsung Pocket Mode:** `IrisForegroundService` (`connectedDevice|microphone`) keeps the mic and WebSocket bridge alive when your phone is locked in your pocket.
-- **Zero-Cost Default Voice Loop:** Android `SpeechRecognizer` (`Tap to Talk`, `Wake Word "Hey Iris"`, `Always Listen`) + Android `TextToSpeech` with tap-to-interrupt.
+- **Meta Wearables DAT SDK `1.1.1`:** Uses Maven Central artifacts (`mwdat-core`, `mwdat-camera`, `mwdat-inputs`, `mwdat-mockdevice`) with Developer Mode support.
+- **Hands-Free Hardware Inputs (`M2.1`):** Optional glasses capture button triggers (single-press = Talk, double-press = Talk + See, Back/Button = Interrupt) via `mwdat-inputs`.
+- **On-Demand Glasses Vision + Native PCM Audio (`M2.2`):** Camera stays off until triggered (with 20s idle sleep), plus optional 16kHz PCM `audioStream` capture.
+- **Silent Local VAD + Follow-Up Window (`M2.3` / `M2.4`):** Offline RMS Voice Activity Detection eliminates idle `SpeechRecognizer` beeps and auto-reopens the mic when Iris asks a question (`?`).
+- **Quick Capture Notes (`M2.5`):** Say *"Note to self: ..."* or *"Save this"* to save Markdown notes and optional glasses photos under `bridge-server/captures/`.
+- **Samsung Pocket Mode & OLED UI:** `IrisForegroundService` (`connectedDevice|microphone`) keeps Iris alive in your pocket, with pure `#000000` AMOLED UI and server auto-connect.
 - **Home + Away Connectivity:** Alternates automatically between your Windows LAN IP and optional Tailscale host.
-- **Mock Glasses Mode:** Built-in `MockDeviceKit` toggle to test the app before pairing physical glasses.
+- **Mock Glasses Mode:** Built-in `MockDeviceKit` toggle to test without physical glasses.
 
 ---
 

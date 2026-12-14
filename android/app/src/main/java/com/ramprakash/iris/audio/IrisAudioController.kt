@@ -1,10 +1,15 @@
 package com.ramprakash.iris.audio
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Handler
@@ -15,31 +20,40 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import androidx.core.app.ActivityCompat
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 enum class ListenMode(val label: String) {
-  PUSH_TO_TALK("Tap to Talk"),
-  WAKE_WORD("Wake Word (Hey Iris)"),
-  CONTINUOUS("Always Listen"),
+  PUSH_TO_TALK("Tap / Button"),
+  WAKE_WORD("VAD + Hey Iris"),
+  CONTINUOUS("VAD Hands-Free"),
 }
 
 data class AudioUiState(
     val isListening: Boolean = false,
+    val isVadArmed: Boolean = false,
+    val isFollowUpWindow: Boolean = false,
     val isSpeaking: Boolean = false,
     val bluetoothScoConnected: Boolean = false,
+    val micLevel: Float = 0f,
     val partialTranscript: String = "",
     val ttsReady: Boolean = false,
     val error: String? = null,
 )
 
 /**
- * Handles Android SpeechRecognizer (with optional Bluetooth HFP/SCO routing to glasses mic),
- * wake-word filtering, audio chimes, and Android TTS playback to the glasses speakers.
+ * Handles voice I/O for Iris:
+ * - Silent offline RMS Voice Activity Detection (M2.4) using AudioRecord or M2.2 glasses PCM stream
+ *   to avoid continuous SpeechRecognizer restart beeps and battery waste.
+ * - One-shot Android SpeechRecognizer capture with Bluetooth HFP/SCO routing.
+ * - Automatic follow-up listening window (M2.3) when Iris's reply ends with a question.
+ * - Android TextToSpeech playback with instant interrupt.
  */
 class IrisAudioController(
     context: Context,
@@ -47,6 +61,10 @@ class IrisAudioController(
 ) {
   companion object {
     private const val TAG = "IrisAudioController"
+    private const val SAMPLE_RATE = 16_000
+    private const val FRAME_SAMPLES = 480 // 30ms @ 16kHz
+    private const val SPEECH_ONSET_FRAMES = 5 // ~150ms sustained voice
+    private const val MIN_RMS_THRESHOLD = 650.0
   }
 
   private val appContext = context.applicationContext
@@ -59,7 +77,16 @@ class IrisAudioController(
   private var speechRecognizer: SpeechRecognizer? = null
   private var tts: TextToSpeech? = null
   private var continuousLoop = false
+  private var useWakeWordFilter = false
+  private var suppressWakeFilterOnce = false
+  private var pendingFollowUp = false
   private var wakeWord = "hey iris"
+
+  @Volatile private var externalPcmActive = false
+  @Volatile private var vadRunning = false
+  private var vadThread: Thread? = null
+  private var noiseFloor = 220.0
+  private var consecutiveSpeechFrames = 0
 
   init {
     initTts()
@@ -84,13 +111,13 @@ class IrisAudioController(
 
                   override fun onDone(utteranceId: String?) {
                     _state.update { it.copy(isSpeaking = false) }
-                    if (continuousLoop) {
-                      mainHandler.postDelayed({ beginRecognizerInternal() }, 250L)
-                    }
+                    mainHandler.post { handleSpeechPlaybackComplete() }
                   }
 
                   @Deprecated("Deprecated in Java")
+                  @Suppress("OVERRIDE_DEPRECATION")
                   override fun onError(utteranceId: String?) {
+                    pendingFollowUp = false
                     _state.update { it.copy(isSpeaking = false) }
                   }
                 },
@@ -102,8 +129,43 @@ class IrisAudioController(
         }
   }
 
+  private fun handleSpeechPlaybackComplete() {
+    if (pendingFollowUp) {
+      pendingFollowUp = false
+      suppressWakeFilterOnce = true
+      _state.update { it.copy(isFollowUpWindow = true) }
+      playTone(ToneGenerator.TONE_PROP_BEEP)
+      beginRecognizerInternal(silenceMillis = 1600L)
+      return
+    }
+    if (continuousLoop) {
+      armVadMonitor()
+    }
+  }
+
   fun setWakeWord(word: String) {
     wakeWord = word.trim().lowercase(Locale.US).ifEmpty { "hey iris" }
+  }
+
+  fun setExternalPcmSourceActive(active: Boolean) {
+    externalPcmActive = active
+    if (active && vadRunning) {
+      // Stop local AudioRecord thread; glasses PCM frames will drive VAD instead.
+      stopLocalAudioRecordThread()
+      if (continuousLoop && !_state.value.isListening && !_state.value.isSpeaking) {
+        _state.update { it.copy(isVadArmed = true) }
+      }
+    } else if (!active && continuousLoop && !_state.value.isListening && !_state.value.isSpeaking) {
+      armVadMonitor()
+    }
+  }
+
+  /** Feeds 16kHz mono PCM samples from M2.2 glasses stream into the local VAD gate (M2.4). */
+  fun onExternalPcmFrame(samples: ShortArray) {
+    if (!externalPcmActive || !continuousLoop || _state.value.isListening || _state.value.isSpeaking) {
+      return
+    }
+    processVadFrame(samples)
   }
 
   fun routeGlassesScoIfAvailable(): Boolean {
@@ -142,25 +204,43 @@ class IrisAudioController(
   fun startListening(continuous: Boolean, useWakeWord: Boolean) {
     continuousLoop = continuous || useWakeWord
     this.useWakeWordFilter = useWakeWord
+    suppressWakeFilterOnce = false
     mainHandler.post {
       stopSpeakingInternal()
-      playTone(ToneGenerator.TONE_PROP_BEEP)
-      beginRecognizerInternal()
+      if (continuousLoop) {
+        // Silent offline VAD gate: avoids continuous SpeechRecognizer restart beeps.
+        armVadMonitor()
+      } else {
+        disarmVadMonitor()
+        playTone(ToneGenerator.TONE_PROP_BEEP)
+        beginRecognizerInternal()
+      }
     }
   }
-
-  private var useWakeWordFilter = false
 
   fun stopListening() {
     continuousLoop = false
+    pendingFollowUp = false
+    suppressWakeFilterOnce = false
+    disarmVadMonitor()
     mainHandler.post {
       speechRecognizer?.cancel()
-      _state.update { it.copy(isListening = false, partialTranscript = "") }
+      _state.update {
+        it.copy(
+            isListening = false,
+            isFollowUpWindow = false,
+            isVadArmed = false,
+            micLevel = 0f,
+            partialTranscript = "",
+        )
+      }
     }
   }
 
-  fun speak(text: String) {
+  fun speak(text: String, expectFollowUp: Boolean = false) {
     if (text.isBlank()) return
+    pendingFollowUp = expectFollowUp
+    disarmVadMonitor()
     mainHandler.post {
       // Release HFP SCO briefly so A2DP plays crisp stereo audio through glasses if supported.
       if (_state.value.bluetoothScoConnected) {
@@ -172,20 +252,147 @@ class IrisAudioController(
   }
 
   fun stopSpeaking() {
+    pendingFollowUp = false
     mainHandler.post { stopSpeakingInternal() }
   }
 
   private fun stopSpeakingInternal() {
+    pendingFollowUp = false
     tts?.stop()
     _state.update { it.copy(isSpeaking = false) }
   }
 
-  private fun beginRecognizerInternal() {
+  private fun armVadMonitor() {
+    if (!continuousLoop || _state.value.isListening || _state.value.isSpeaking) return
+    consecutiveSpeechFrames = 0
+    _state.update { it.copy(isVadArmed = true, error = null) }
+
+    if (externalPcmActive) {
+      // Driven externally via onExternalPcmFrame() from M2.2 glasses stream.
+      return
+    }
+    if (vadRunning) return
+
+    if (
+        ActivityCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+    ) {
+      _state.update { it.copy(isVadArmed = false, error = "Microphone permission required for VAD.") }
+      return
+    }
+
+    vadRunning = true
+    vadThread =
+        Thread(
+                {
+                  runLocalAudioRecordVad()
+                },
+                "IrisLocalVad",
+            )
+            .apply { start() }
+  }
+
+  private fun disarmVadMonitor() {
+    stopLocalAudioRecordThread()
+    _state.update { it.copy(isVadArmed = false, micLevel = 0f) }
+  }
+
+  private fun stopLocalAudioRecordThread() {
+    vadRunning = false
+    vadThread?.let { t ->
+      runCatching { t.join(250L) }
+    }
+    vadThread = null
+  }
+
+  private fun runLocalAudioRecordVad() {
+    val minBuf =
+        AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+    if (minBuf <= 0) {
+      vadRunning = false
+      _state.update { it.copy(isVadArmed = false, error = "AudioRecord unavailable for VAD.") }
+      return
+    }
+
+    var record: AudioRecord? = null
+    try {
+      record =
+          AudioRecord(
+              MediaRecorder.AudioSource.VOICE_RECOGNITION,
+              SAMPLE_RATE,
+              AudioFormat.CHANNEL_IN_MONO,
+              AudioFormat.ENCODING_PCM_16BIT,
+              maxOf(minBuf, FRAME_SAMPLES * 4),
+          )
+      if (record.state != AudioRecord.STATE_INITIALIZED) {
+        _state.update { it.copy(isVadArmed = false, error = "Failed to initialize local VAD mic.") }
+        return
+      }
+      record.startRecording()
+      val buf = ShortArray(FRAME_SAMPLES)
+      while (vadRunning && continuousLoop) {
+        val read = record.read(buf, 0, buf.size)
+        if (read > 0) {
+          val slice = if (read == buf.size) buf else buf.copyOf(read)
+          if (processVadFrame(slice)) {
+            break
+          }
+        }
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Local VAD error", e)
+    } finally {
+      vadRunning = false
+      runCatching { record?.stop() }
+      runCatching { record?.release() }
+    }
+  }
+
+  /** Returns true once sustained speech onset is detected. */
+  private fun processVadFrame(samples: ShortArray): Boolean {
+    var sum = 0.0
+    for (s in samples) {
+      val v = s.toDouble()
+      sum += v * v
+    }
+    val rms = sqrt(sum / samples.size)
+    val level = (rms / 6000.0).toFloat().coerceIn(0f, 1f)
+    _state.update { it.copy(micLevel = level) }
+
+    val threshold = maxOf(MIN_RMS_THRESHOLD, noiseFloor * 2.6)
+    if (rms > threshold) {
+      consecutiveSpeechFrames += 1
+      if (consecutiveSpeechFrames >= SPEECH_ONSET_FRAMES) {
+        consecutiveSpeechFrames = 0
+        vadRunning = false
+        mainHandler.post {
+          _state.update { it.copy(isVadArmed = false, micLevel = 0f) }
+          if (!useWakeWordFilter) {
+            playTone(ToneGenerator.TONE_PROP_BEEP)
+          }
+          beginRecognizerInternal()
+        }
+        return true
+      }
+    } else {
+      consecutiveSpeechFrames = 0
+      // Slow adaptive ambient floor update during silence.
+      noiseFloor = (noiseFloor * 0.96 + rms * 0.04).coerceIn(120.0, 900.0)
+    }
+    return false
+  }
+
+  private fun beginRecognizerInternal(silenceMillis: Long = 1400L) {
     if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
       _state.update { it.copy(error = "Speech recognition service unavailable on device.") }
       return
     }
 
+    disarmVadMonitor()
     routeGlassesScoIfAvailable()
 
     if (speechRecognizer == null) {
@@ -200,7 +407,7 @@ class IrisAudioController(
           putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
           putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
           putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-          putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+          putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMillis)
         }
 
     runCatching {
@@ -209,7 +416,9 @@ class IrisAudioController(
         }
         .onFailure { e ->
           Log.e(TAG, "SpeechRecognizer start failed", e)
-          _state.update { it.copy(isListening = false, error = "Mic start failed: ${e.message}") }
+          _state.update {
+            it.copy(isListening = false, isFollowUpWindow = false, error = "Mic start failed: ${e.message}")
+          }
         }
   }
 
@@ -228,19 +437,26 @@ class IrisAudioController(
         }
 
         override fun onError(error: Int) {
-          _state.update { it.copy(isListening = false, partialTranscript = "") }
+          suppressWakeFilterOnce = false
+          _state.update {
+            it.copy(isListening = false, isFollowUpWindow = false, partialTranscript = "")
+          }
           val recoverable =
               error == SpeechRecognizer.ERROR_NO_MATCH ||
                   error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
           if (continuousLoop && recoverable && !_state.value.isSpeaking) {
-            mainHandler.postDelayed({ beginRecognizerInternal() }, 300L)
+            mainHandler.postDelayed({ armVadMonitor() }, 300L)
           } else if (!recoverable) {
             _state.update { it.copy(error = "Speech error code: $error") }
           }
         }
 
         override fun onResults(results: Bundle?) {
-          _state.update { it.copy(isListening = false, partialTranscript = "") }
+          val bypassWakeOnce = suppressWakeFilterOnce
+          suppressWakeFilterOnce = false
+          _state.update {
+            it.copy(isListening = false, isFollowUpWindow = false, partialTranscript = "")
+          }
           val text =
               results
                   ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -249,7 +465,7 @@ class IrisAudioController(
                   .orEmpty()
 
           if (text.isNotEmpty()) {
-            val payload = extractAfterWakeWordIfNeeded(text)
+            val payload = if (bypassWakeOnce) text else extractAfterWakeWordIfNeeded(text)
             if (payload != null) {
               playTone(ToneGenerator.TONE_PROP_ACK)
               onFinalTranscript(payload)
@@ -257,7 +473,7 @@ class IrisAudioController(
             }
           }
           if (continuousLoop && !_state.value.isSpeaking) {
-            mainHandler.postDelayed({ beginRecognizerInternal() }, 250L)
+            mainHandler.postDelayed({ armVadMonitor() }, 250L)
           }
         }
 
@@ -292,6 +508,8 @@ class IrisAudioController(
 
   fun shutdown() {
     continuousLoop = false
+    pendingFollowUp = false
+    disarmVadMonitor()
     mainHandler.post {
       speechRecognizer?.destroy()
       speechRecognizer = null

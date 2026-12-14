@@ -108,11 +108,16 @@ class IrisBridgeClient(
     }
   }
 
-  fun sendQuery(text: String, imageJpeg: ByteArray?): Boolean {
+  fun sendQuery(text: String, imageJpeg: ByteArray?): Boolean = sendPayload("query", text, imageJpeg)
+
+  fun sendCapture(text: String, imageJpeg: ByteArray?): Boolean =
+      sendPayload("capture", text, imageJpeg)
+
+  private fun sendPayload(type: String, text: String, imageJpeg: ByteArray?): Boolean {
     val ws = webSocket ?: return false
     val json =
         JSONObject().apply {
-          put("type", "query")
+          put("type", type)
           put("id", UUID.randomUUID().toString())
           put("text", text)
           put("timestamp", System.currentTimeMillis())

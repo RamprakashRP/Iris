@@ -34,6 +34,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -128,6 +129,7 @@ fun IrisAppRoot(
               onInterrupt = { viewModel.interrupt() },
               onSelectMode = { viewModel.setListenMode(it) },
               onTogglePocket = { viewModel.togglePocketService() },
+              onToggleFollowUp = { viewModel.toggleAutoFollowUp() },
           )
         }
 
@@ -138,6 +140,8 @@ fun IrisAppRoot(
                 onConnectGlasses = { viewModel.connectGlasses(activity) },
                 onDisconnectGlasses = { viewModel.disconnectGlasses(activity) },
                 onToggleMock = { viewModel.toggleMockGlasses() },
+                onToggleHardwareButtons = { viewModel.toggleHardwareButtons() },
+                onToggleNativePcm = { viewModel.toggleNativePcmAudio() },
             )
           }
 
@@ -285,6 +289,7 @@ private fun VoiceActionCard(
     onInterrupt: () -> Unit,
     onSelectMode: (ListenMode) -> Unit,
     onTogglePocket: () -> Unit,
+    onToggleFollowUp: () -> Unit,
 ) {
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
@@ -298,8 +303,29 @@ private fun VoiceActionCard(
             style = MaterialTheme.typography.bodyMedium,
             color = IrisDarkColors.primary,
         )
+      } else if (state.audio.isFollowUpWindow) {
+        Text(
+            "Follow-up window open — speak your answer...",
+            style = MaterialTheme.typography.bodyMedium,
+            color = IrisDarkColors.primary,
+        )
       } else if (state.isSending) {
         Text("Thinking...", style = MaterialTheme.typography.bodyMedium, color = IrisDarkColors.secondary)
+      } else if (state.audio.isVadArmed) {
+        val level = maxOf(state.audio.micLevel, state.glasses.pcmRmsLevel)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+              if (state.glasses.nativeAudioActive) "VAD Armed (Glasses 16kHz PCM)" else "VAD Armed (Silent)",
+              style = MaterialTheme.typography.labelMedium,
+              color = IrisDarkColors.secondary,
+          )
+          LinearProgressIndicator(
+              progress = { level },
+              modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+              color = IrisDarkColors.secondary,
+              trackColor = Color(0xFF131A24),
+          )
+        }
       }
 
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -322,7 +348,7 @@ private fun VoiceActionCard(
           Text("Talk + See")
         }
 
-        if (state.audio.isSpeaking || state.audio.isListening) {
+        if (state.audio.isSpeaking || state.audio.isListening || state.audio.isVadArmed) {
           OutlinedButton(
               onClick = onInterrupt,
               modifier = Modifier.height(52.dp),
@@ -351,6 +377,22 @@ private fun VoiceActionCard(
           verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
+          Text("Auto Follow-Up (?)", style = MaterialTheme.typography.bodyMedium)
+          Text(
+              "Re-opens mic automatically when Iris asks a question",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        Switch(checked = state.autoFollowUpEnabled, onCheckedChange = { onToggleFollowUp() })
+      }
+
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
           Text("Pocket Mode (Background Service)", style = MaterialTheme.typography.bodyMedium)
           Text(
               "Keeps mic & bridge alive with screen locked",
@@ -370,6 +412,8 @@ private fun GlassesCard(
     onConnectGlasses: () -> Unit,
     onDisconnectGlasses: () -> Unit,
     onToggleMock: () -> Unit,
+    onToggleHardwareButtons: () -> Unit,
+    onToggleNativePcm: () -> Unit,
 ) {
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
@@ -379,7 +423,7 @@ private fun GlassesCard(
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Text("Meta Ray-Ban Glasses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
       Text(
-          "Registration: ${state.glasses.registrationState} • Devices: ${state.glasses.devices.size}",
+          "Registration: ${state.glasses.registrationState} • Devices: ${state.glasses.devices.size} • Inputs: ${state.glasses.inputsStatus}",
           style = MaterialTheme.typography.bodySmall,
           color = Color(0xFF9CA3AF),
       )
@@ -395,6 +439,36 @@ private fun GlassesCard(
         OutlinedButton(onClick = onToggleMock) {
           Text(if (state.glasses.mockEnabled) "Disable Mock" else "Mock Glasses")
         }
+      }
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Glasses Capture Button (M2.1)", style = MaterialTheme.typography.bodyMedium)
+          Text(
+              "1x press = Talk, 2x press = Talk + See (requires Dev Center Inputs)",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        Switch(checked = state.hardwareButtonsEnabled, onCheckedChange = { onToggleHardwareButtons() })
+      }
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Native 16kHz PCM Audio (M2.2)", style = MaterialTheme.typography.bodyMedium)
+          Text(
+              "Experimental DAT audioStream (requires Dev Center Audio Streaming)",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        Switch(checked = state.nativePcmAudioEnabled, onCheckedChange = { onToggleNativePcm() })
       }
     }
   }

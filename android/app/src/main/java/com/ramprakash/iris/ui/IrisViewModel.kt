@@ -16,6 +16,7 @@ import com.ramprakash.iris.network.ConnectionState
 import com.ramprakash.iris.network.IrisBridgeClient
 import com.ramprakash.iris.service.IrisForegroundService
 import com.ramprakash.iris.wearables.GlassesStatus
+import com.ramprakash.iris.wearables.GlassesTrigger
 import com.ramprakash.iris.wearables.WearablesManager
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,9 @@ data class IrisUiState(
     val wakeWord: String = "hey iris",
     val listenMode: ListenMode = ListenMode.PUSH_TO_TALK,
     val pocketServiceEnabled: Boolean = false,
+    val autoFollowUpEnabled: Boolean = true,
+    val hardwareButtonsEnabled: Boolean = true,
+    val nativePcmAudioEnabled: Boolean = false,
     val isSending: Boolean = false,
     val glasses: GlassesStatus = GlassesStatus(),
     val audio: AudioUiState = AudioUiState(),
@@ -71,6 +75,15 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
             "describe",
             "show",
         )
+    private val QUICK_CAPTURE_PREFIXES =
+        listOf(
+            "save this",
+            "capture this",
+            "remember this",
+            "note to self",
+            "take a note",
+            "note:",
+        )
   }
 
   private val prefs = application.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -92,13 +105,41 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
 
   private var messageSeq = 0L
   private var forceVisionNextUtterance = false
-  private var requestGlassesCameraPermission: (suspend () -> PermissionStatus)? = null
+  private var buttonSessionArmedOnce = false
+  private var requestWearablesPermission: (suspend (Permission) -> PermissionStatus)? = null
 
   init {
     audio.setWakeWord(_uiState.value.wakeWord)
 
     viewModelScope.launch {
-      wearables.status.collect { g -> _uiState.update { it.copy(glasses = g) } }
+      wearables.status.collect { g ->
+        _uiState.update { it.copy(glasses = g) }
+        audio.setExternalPcmSourceActive(g.nativeAudioActive)
+        if (_uiState.value.hardwareButtonsEnabled &&
+            !buttonSessionArmedOnce &&
+            g.hasActiveDevice &&
+            (g.isRegistered || g.mockEnabled)) {
+          buttonSessionArmedOnce = true
+          wearables.startButtonSession()
+        }
+        if (!g.hasActiveDevice) {
+          buttonSessionArmedOnce = false
+        }
+      }
+    }
+    viewModelScope.launch {
+      wearables.triggers.collect { trigger ->
+        when (trigger) {
+          GlassesTrigger.TALK -> startTalk(withVision = false)
+          GlassesTrigger.TALK_WITH_VISION -> startTalk(withVision = true)
+          GlassesTrigger.INTERRUPT -> interrupt()
+        }
+      }
+    }
+    viewModelScope.launch {
+      wearables.pcmAudioFrames.collect { samples ->
+        audio.onExternalPcmFrame(samples)
+      }
     }
     viewModelScope.launch {
       audio.state.collect { a -> _uiState.update { it.copy(audio = a) } }
@@ -112,7 +153,9 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
           is BridgeEvent.Reply -> {
             _uiState.update { it.copy(isSending = false, bannerError = null) }
             appendMessage(fromUser = false, text = event.text, hadImage = false)
-            audio.speak(event.text)
+            val expectFollowUp =
+                _uiState.value.autoFollowUpEnabled && event.text.trimEnd().endsWith("?")
+            audio.speak(event.text, expectFollowUp = expectFollowUp)
           }
           is BridgeEvent.ServerError -> {
             _uiState.update { it.copy(isSending = false, bannerError = event.message) }
@@ -126,8 +169,8 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun attachCameraPermissionRequester(requester: suspend () -> PermissionStatus) {
-    requestGlassesCameraPermission = requester
+  fun attachWearablesPermissionRequester(requester: suspend (Permission) -> PermissionStatus) {
+    requestWearablesPermission = requester
   }
 
   fun onRuntimePermissionsGranted() {
@@ -194,6 +237,39 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.update { it.copy(pocketServiceEnabled = next) }
   }
 
+  fun toggleAutoFollowUp() {
+    _uiState.update { it.copy(autoFollowUpEnabled = !it.autoFollowUpEnabled) }
+  }
+
+  fun toggleHardwareButtons() {
+    val next = !_uiState.value.hardwareButtonsEnabled
+    wearables.hardwareButtonsEnabled = next
+    _uiState.update { it.copy(hardwareButtonsEnabled = next) }
+    viewModelScope.launch {
+      if (next) {
+        wearables.startButtonSession()
+      } else {
+        wearables.stopCameraAndSession()
+      }
+    }
+  }
+
+  fun toggleNativePcmAudio() {
+    val next = !_uiState.value.nativePcmAudioEnabled
+    _uiState.update { it.copy(nativePcmAudioEnabled = next) }
+    viewModelScope.launch {
+      if (next) {
+        val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
+        val ok = wearables.startNativePcmStream(requester)
+        if (!ok) {
+          _uiState.update { it.copy(nativePcmAudioEnabled = false) }
+        }
+      } else {
+        wearables.stopNativePcmStream()
+      }
+    }
+  }
+
   fun startTalk(withVision: Boolean) {
     forceVisionNextUtterance = withVision
     audio.startListening(continuous = false, useWakeWord = false)
@@ -215,7 +291,11 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   private fun handleUserTranscript(transcript: String) {
-    val wantsVision = forceVisionNextUtterance || shouldAttachVision(transcript)
+    val quickCapture = isQuickCapture(transcript)
+    val wantsVision =
+        forceVisionNextUtterance ||
+            shouldAttachVision(transcript) ||
+            (quickCapture && transcript.lowercase(Locale.US).contains("this"))
     forceVisionNextUtterance = false
 
     viewModelScope.launch {
@@ -223,8 +303,8 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
 
       val jpeg =
           if (wantsVision) {
-            val requester = requestGlassesCameraPermission ?: { PermissionStatus.Denied }
-            wearables.captureSnapshotJpeg(requester)
+            val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
+            wearables.captureSnapshotJpeg { requester(Permission.CAMERA) }
           } else {
             null
           }
@@ -240,13 +320,23 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
       }
 
       appendMessage(fromUser = true, text = transcript, hadImage = jpeg != null)
-      val sent = bridge.sendQuery(transcript, jpeg)
+      val sent =
+          if (quickCapture) {
+            bridge.sendCapture(transcript, jpeg)
+          } else {
+            bridge.sendQuery(transcript, jpeg)
+          }
       if (!sent) {
         _uiState.update {
           it.copy(isSending = false, bannerError = "Failed to send message over WebSocket.")
         }
       }
     }
+  }
+
+  private fun isQuickCapture(text: String): Boolean {
+    val lower = text.trim().lowercase(Locale.US)
+    return QUICK_CAPTURE_PREFIXES.any { lower.startsWith(it) }
   }
 
   private fun shouldAttachVision(text: String): Boolean {

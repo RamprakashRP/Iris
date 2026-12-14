@@ -4,6 +4,37 @@
 
 ---
 
+## Log Entry #13 — Module 2 Complete (Hands-Free UX, Hardware Inputs, Local VAD & Quick Capture)
+**Date:** 2026-12-14  
+**Trigger:** User selected **Module 2** (`M2.1`–`M2.5`) to build hands-free glasses triggers, native PCM audio, follow-up listening, silent local VAD, and quick-capture notes.
+
+### Changes Made
+- Added `com.meta.wearable:mwdat-inputs:1.1.1` to `android/gradle/libs.versions.toml` and `android/app/build.gradle.kts`.
+- Updated `android/app/src/main/java/com/ramprakash/iris/wearables/WearablesManager.kt` and `MainActivity.kt`:
+  - **M2.1:** Attached `InputsConfiguration` (`CAPTURE_BUTTON`, `CAPTOUCH`, `ACTION_BUTTON`) on session start with 420ms double-press debouncing (`SHORT_PRESS` -> Talk, `DOUBLE_PRESS` / 2x short -> Talk + See, `Back`/`Button` -> Interrupt) and graceful fallback if Developer Center approval is absent.
+  - **M2.2:** Added opt-in `AudioCodec.PCM(RATE_16000, 1)` collection (`audioStream` on `Dispatchers.IO`) with normalized RMS level meter.
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - **M2.3:** Auto-reopens the mic for a follow-up answer when Iris's spoken reply ends with `?`.
+  - **M2.4:** Replaced the noisy continuous `SpeechRecognizer` restart loop with an offline adaptive-noise-floor RMS VAD thread (or M2.2 glasses PCM stream) that only starts `SpeechRecognizer` on sustained speech onset.
+- Updated `IrisBridgeClient.kt`, `IrisViewModel.kt`, `IrisScreen.kt`, `.gitignore`, and `bridge-server/server.mjs`:
+  - **M2.5:** Added quick-capture detection (*"save this"*, *"note to self: ..."*, etc.) and `type: "capture"` handling saving Markdown + JPEG files to `bridge-server/captures/` (git-ignored).
+- Updated `README.md`, `docs/ARCHITECTURE.md`, and marked `M2.1`–`M2.5` `[x]` in `docs/IDEAS_AND_ROADMAP.md`.
+
+### Active Module 2 Specs
+- **Primary AI Model:** `gemini-3.5-flash-lite` (fallback: `gemini-3.1-flash-lite`, `maxOutputTokens: 256`)
+- **Meta SDK:** `mwdat-core`, `mwdat-camera`, `mwdat-inputs`, `mwdat-mockdevice` `1.1.1`
+- **Android Target:** `minSdk 31` / `compileSdk 36` / `targetSdk 36` on Samsung Galaxy S26 Ultra (`SM_S948W`)
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **M2.1 Double-Press Detection** | Handle both `CapturePressType.DOUBLE_PRESS` and 420ms 2x `SHORT_PRESS` | `DOUBLE_PRESS` only | Different glasses firmware versions decompose rapid double-presses either as `DOUBLE_PRESS` or two `SHORT_PRESS` events; supporting both guarantees reliability. |
+| **M2.2 Opt-In PCM Audio** | Experimental toggle requesting `Permission.MICROPHONE` | Always forcing `AudioCodec.PCM` | `Audio Streaming` is experimental and requires Developer Center approval; keeping it opt-in prevents breaking standard `SpeechRecognizer` / SCO voice capture. |
+| **M2.4 Offline VAD** | Adaptive RMS energy gate (`16kHz` mono) before `SpeechRecognizer` | Proprietary Porcupine SDK / continuous `SpeechRecognizer` loop | Zero third-party API keys or native `.so` bloat, zero idle Google Speech beeps, and works seamlessly with either `AudioRecord` or M2.2 glasses PCM frames. |
+| **M2.5 Quick Capture Storage** | Local daily Markdown (`captures/YYYY-MM-DD.md`) + JPEG files | Sending every `"Note to self"` to Gemini | Zero LLM tokens for plain voice notes; only calls Gemini for a 1-line caption when saving a photo without spoken text. |
+
+---
+
 ## Log Entry #12 — Log Idea M5.5 (Work Even When Iris UI Is Closed + Master Toggle)
 **Date:** 2026-12-14  
 **Trigger:** User requested a future feature so Iris continues working even when the Iris app UI is closed, controlled by a single toggle button inside Iris.

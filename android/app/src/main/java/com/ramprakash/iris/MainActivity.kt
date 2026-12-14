@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
-    viewModel.attachCameraPermissionRequester { requestWearablesCameraPermission() }
+    viewModel.attachWearablesPermissionRequester { perm -> requestWearablesPermission(perm) }
     setContent { IrisAppRoot(viewModel = viewModel, activity = this) }
   }
 
@@ -61,12 +61,12 @@ class MainActivity : ComponentActivity() {
     runtimePermissionsLauncher.launch(perms.toTypedArray())
   }
 
-  private suspend fun requestWearablesCameraPermission(): PermissionStatus {
+  private suspend fun requestWearablesPermission(permission: Permission): PermissionStatus {
     return permissionMutex.withLock {
       suspendCancellableCoroutine { continuation ->
         wearablesPermContinuation = continuation
         continuation.invokeOnCancellation { wearablesPermContinuation = null }
-        wearablesPermissionLauncher.launch(Permission.CAMERA)
+        wearablesPermissionLauncher.launch(permission)
       }
     }
   }

@@ -10,6 +10,8 @@ import androidx.exifinterface.media.ExifInterface
 import com.meta.wearable.dat.camera.Camera
 import com.meta.wearable.dat.camera.Stream
 import com.meta.wearable.dat.camera.addCamera
+import com.meta.wearable.dat.camera.types.AudioCodec
+import com.meta.wearable.dat.camera.types.AudioSampleRate
 import com.meta.wearable.dat.camera.types.PhotoData
 import com.meta.wearable.dat.camera.types.StreamConfiguration
 import com.meta.wearable.dat.camera.types.StreamState
@@ -23,18 +25,31 @@ import com.meta.wearable.dat.core.types.DeviceIdentifier
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
+import com.meta.wearable.dat.inputs.Inputs
+import com.meta.wearable.dat.inputs.addInputs
+import com.meta.wearable.dat.inputs.removeInputs
+import com.meta.wearable.dat.inputs.types.CapturePressType
+import com.meta.wearable.dat.inputs.types.InputEvent
+import com.meta.wearable.dat.inputs.types.InputSource
+import com.meta.wearable.dat.inputs.types.InputsConfiguration
+import com.meta.wearable.dat.inputs.types.InputsState
 import com.meta.wearable.dat.mockdevice.MockDeviceKit
 import com.meta.wearable.dat.mockdevice.api.GlassesModel
 import com.meta.wearable.dat.mockdevice.api.MockGlasses
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -44,6 +59,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+enum class GlassesTrigger {
+  TALK,
+  TALK_WITH_VISION,
+  INTERRUPT,
+}
+
 data class GlassesStatus(
     val sdkInitialized: Boolean = false,
     val registrationState: RegistrationState = RegistrationState.UNAVAILABLE,
@@ -51,6 +72,10 @@ data class GlassesStatus(
     val hasActiveDevice: Boolean = false,
     val sessionState: DeviceSessionState = DeviceSessionState.STOPPED,
     val streamState: StreamState = StreamState.STOPPED,
+    val inputsActive: Boolean = false,
+    val inputsStatus: String = "Off",
+    val nativeAudioActive: Boolean = false,
+    val pcmRmsLevel: Float = 0f,
     val isFirmwareUpdateRequired: Boolean = false,
     val mockEnabled: Boolean = false,
     val lastCapturedPhoto: Bitmap? = null,
@@ -75,6 +100,7 @@ class WearablesManager(
     private const val SESSION_WAIT_MS = 10_000L
     private const val STREAM_WAIT_MS = 10_000L
     private const val CAMERA_IDLE_TIMEOUT_MS = 20_000L
+    private const val DOUBLE_PRESS_WINDOW_MS = 420L
     private const val MAX_IMAGE_DIM = 1024
     private const val JPEG_QUALITY = 82
 
@@ -83,6 +109,12 @@ class WearablesManager(
 
   private val _status = MutableStateFlow(GlassesStatus())
   val status: StateFlow<GlassesStatus> = _status.asStateFlow()
+
+  private val _triggers = MutableSharedFlow<GlassesTrigger>(extraBufferCapacity = 16)
+  val triggers: SharedFlow<GlassesTrigger> = _triggers.asSharedFlow()
+
+  private val _pcmAudioFrames = MutableSharedFlow<ShortArray>(extraBufferCapacity = 64)
+  val pcmAudioFrames: SharedFlow<ShortArray> = _pcmAudioFrames.asSharedFlow()
 
   private val deviceSelector by lazy { AutoDeviceSelector() }
   private val cameraMutex = Mutex()
@@ -93,8 +125,15 @@ class WearablesManager(
   private var session: DeviceSession? = null
   private var camera: Camera? = null
   private var stream: Stream? = null
+  private var inputsCapability: Inputs? = null
+  private var inputsCollectorsJob: Job? = null
+  private var shortPressDebounceJob: Job? = null
+  private var audioJob: Job? = null
   private var idleShutdownJob: Job? = null
   private var mockGlasses: MockGlasses? = null
+
+  @Volatile var hardwareButtonsEnabled: Boolean = true
+  @Volatile var nativePcmAudioEnabled: Boolean = false
 
   fun ensureInitialized(): Boolean {
     if (initialized) return true
@@ -268,7 +307,70 @@ class WearablesManager(
         capturedBytes
       }
 
-  private suspend fun ensureStreaming(): Stream? {
+  /** Arms the DAT DeviceSession and attaches hardware button inputs (M2.1) without waking camera. */
+  suspend fun startButtonSession(): Boolean =
+      cameraMutex.withLock {
+        if (!ensureInitialized()) return@withLock false
+        if (!_status.value.isRegistered && !_status.value.mockEnabled) {
+          _status.update { it.copy(lastError = "Glasses not registered yet via Meta AI.") }
+          return@withLock false
+        }
+        if (!_status.value.hasActiveDevice) {
+          _status.update { it.copy(lastError = "No active glasses found. Unfold & wear glasses.") }
+          return@withLock false
+        }
+        ensureSessionStarted() != null
+      }
+
+  /**
+   * Starts native 16kHz PCM audio streaming over the glasses Camera stream (M2.2), falling back
+   * cleanly if Microphone permission or capability approval is unavailable.
+   */
+  suspend fun startNativePcmStream(
+      requestPermission: suspend (Permission) -> PermissionStatus,
+  ): Boolean =
+      cameraMutex.withLock {
+        if (!ensureInitialized()) return@withLock false
+        if (!_status.value.isRegistered && !_status.value.mockEnabled) return@withLock false
+        if (!_status.value.hasActiveDevice) return@withLock false
+
+        if (!ensureWearablePermission(Permission.CAMERA, requestPermission)) return@withLock false
+        if (!ensureWearablePermission(Permission.MICROPHONE, requestPermission)) return@withLock false
+
+        nativePcmAudioEnabled = true
+        ensureStreaming(includeAudio = true) != null
+      }
+
+  fun stopNativePcmStream() {
+    nativePcmAudioEnabled = false
+    scope.launch { cameraMutex.withLock { stopCameraOnly() } }
+  }
+
+  private suspend fun ensureWearablePermission(
+      permission: Permission,
+      requestPermission: suspend (Permission) -> PermissionStatus,
+  ): Boolean {
+    var permStatus: PermissionStatus? = null
+    Wearables.checkPermissionStatus(permission)
+        .onSuccess { permStatus = it }
+        .onFailure { err, _ ->
+          _status.update {
+            it.copy(lastError = "${permission.name} permission check failed: ${err.description}")
+          }
+        }
+    if (permStatus == null) return false
+    if (permStatus == PermissionStatus.Granted) return true
+    val granted = requestPermission(permission)
+    if (granted != PermissionStatus.Granted) {
+      _status.update {
+        it.copy(lastError = "Glasses ${permission.name.lowercase()} permission denied in Meta AI.")
+      }
+      return false
+    }
+    return true
+  }
+
+  private suspend fun ensureStreaming(includeAudio: Boolean = nativePcmAudioEnabled): Stream? {
     val activeSession = ensureSessionStarted() ?: return null
 
     val currentStream = stream
@@ -278,16 +380,26 @@ class WearablesManager(
 
     stopCameraOnly()
 
+    val config =
+        if (includeAudio) {
+          StreamConfiguration(
+              audioCodec = AudioCodec.PCM(AudioSampleRate.RATE_16000, 1),
+              videoQuality = VideoQuality.LOW,
+              frameRate = 7,
+              compressVideo = true,
+          )
+        } else {
+          StreamConfiguration(
+              videoQuality = VideoQuality.MEDIUM,
+              frameRate = 15,
+              // Compressed stream stays alive even if phone screen turns off.
+              compressVideo = true,
+          )
+        }
+
     var addedCamera: Camera? = null
     activeSession
-        .addCamera(
-            StreamConfiguration(
-                videoQuality = VideoQuality.MEDIUM,
-                frameRate = 15,
-                // Compressed stream stays alive even if phone screen turns off.
-                compressVideo = true,
-            ),
-        )
+        .addCamera(config)
         .onSuccess { addedCamera = it }
         .onFailure { error, _ ->
           _status.update { it.copy(lastError = "Camera attach failed: ${error.description}") }
@@ -297,6 +409,21 @@ class WearablesManager(
     camera = nonNullCamera
     val newStream = nonNullCamera.stream
     stream = newStream
+
+    if (includeAudio) {
+      audioJob =
+          scope.launch(Dispatchers.IO) {
+            newStream.audioStream.collect { frame ->
+              val shortBuf = frame.buffer.duplicate().order(ByteOrder.nativeOrder()).asShortBuffer()
+              if (!shortBuf.hasRemaining()) return@collect
+              val samples = ShortArray(shortBuf.remaining())
+              shortBuf.get(samples)
+              _pcmAudioFrames.tryEmit(samples)
+              _status.update { it.copy(pcmRmsLevel = computeNormalizedRms(samples)) }
+            }
+          }
+      _status.update { it.copy(nativeAudioActive = true) }
+    }
 
     scope.launch {
       newStream.state.collect { s -> _status.update { it.copy(streamState = s) } }
@@ -333,10 +460,14 @@ class WearablesManager(
   private suspend fun ensureSessionStarted(): DeviceSession? {
     val existing = session
     if (existing != null && existing.state.value == DeviceSessionState.STARTED) {
+      if (hardwareButtonsEnabled && inputsCapability == null) {
+        attachInputsIfNeeded(existing)
+      }
       return existing
     }
 
     if (existing != null && existing.state.value != DeviceSessionState.STOPPED) {
+      detachInputs()
       existing.stop()
       withTimeoutOrNull(5_000L) { existing.state.first { it == DeviceSessionState.STOPPED } }
     }
@@ -373,10 +504,110 @@ class WearablesManager(
       session = null
       return null
     }
+    if (hardwareButtonsEnabled) {
+      attachInputsIfNeeded(created)
+    }
     return created
   }
 
+  private fun attachInputsIfNeeded(activeSession: DeviceSession) {
+    if (inputsCapability != null) return
+    activeSession
+        .addInputs(
+            InputsConfiguration(
+                sources =
+                    setOf(
+                        InputSource.CAPTURE_BUTTON,
+                        InputSource.CAPTOUCH,
+                        InputSource.ACTION_BUTTON,
+                    ),
+                consumeBack = false,
+            ),
+        )
+        .onSuccess { inputs ->
+          inputsCapability = inputs
+          _status.update { it.copy(inputsActive = true, inputsStatus = "Active") }
+          inputsCollectorsJob =
+              scope.launch {
+                launch {
+                  inputs.state.collect { state ->
+                    _status.update {
+                      it.copy(
+                          inputsActive = state == InputsState.ACTIVE,
+                          inputsStatus = state.name,
+                      )
+                    }
+                  }
+                }
+                launch {
+                  inputs.errors.collect { err ->
+                    err?.let {
+                      Log.w(TAG, "Inputs error: ${it.description}")
+                      _status.update { s -> s.copy(inputsStatus = it.description) }
+                    }
+                  }
+                }
+                launch {
+                  inputs.events.collect { event -> handleInputEvent(event) }
+                }
+              }
+        }
+        .onFailure { error, _ ->
+          Log.w(TAG, "Inputs attach skipped: ${error.description}")
+          _status.update {
+            it.copy(
+                inputsActive = false,
+                inputsStatus = "Unavailable (${error.description})",
+            )
+          }
+        }
+  }
+
+  private fun handleInputEvent(event: InputEvent) {
+    when (event) {
+      is InputEvent.Capture -> {
+        when (event.pressType) {
+          CapturePressType.DOUBLE_PRESS -> {
+            shortPressDebounceJob?.cancel()
+            shortPressDebounceJob = null
+            _triggers.tryEmit(GlassesTrigger.TALK_WITH_VISION)
+          }
+          CapturePressType.SHORT_PRESS -> {
+            if (shortPressDebounceJob?.isActive == true) {
+              shortPressDebounceJob?.cancel()
+              shortPressDebounceJob = null
+              _triggers.tryEmit(GlassesTrigger.TALK_WITH_VISION)
+            } else {
+              shortPressDebounceJob =
+                  scope.launch {
+                    delay(DOUBLE_PRESS_WINDOW_MS)
+                    _triggers.tryEmit(GlassesTrigger.TALK)
+                  }
+            }
+          }
+          CapturePressType.HOLD -> Unit
+        }
+      }
+      is InputEvent.Back,
+      is InputEvent.Button -> _triggers.tryEmit(GlassesTrigger.INTERRUPT)
+      else -> Unit
+    }
+  }
+
+  private fun detachInputs() {
+    shortPressDebounceJob?.cancel()
+    shortPressDebounceJob = null
+    inputsCollectorsJob?.cancel()
+    inputsCollectorsJob = null
+    if (inputsCapability != null) {
+      runCatching { session?.removeInputs() }
+    }
+    inputsCapability = null
+    _status.update { it.copy(inputsActive = false, inputsStatus = "Off") }
+  }
+
   private fun scheduleIdleShutdown() {
+    if (nativePcmAudioEnabled) return
     idleShutdownJob?.cancel()
     idleShutdownJob =
         scope.launch {
@@ -386,19 +617,40 @@ class WearablesManager(
   }
 
   private fun stopCameraOnly() {
+    audioJob?.cancel()
+    audioJob = null
     runCatching { camera?.close() }
     camera = null
     stream = null
-    _status.update { it.copy(streamState = StreamState.STOPPED) }
+    _status.update {
+      it.copy(
+          streamState = StreamState.STOPPED,
+          nativeAudioActive = false,
+          pcmRmsLevel = 0f,
+      )
+    }
   }
 
   fun stopCameraAndSession() {
     idleShutdownJob?.cancel()
     idleShutdownJob = null
+    nativePcmAudioEnabled = false
     stopCameraOnly()
+    detachInputs()
     runCatching { session?.stop() }
     session = null
     _status.update { it.copy(sessionState = DeviceSessionState.STOPPED) }
+  }
+
+  private fun computeNormalizedRms(samples: ShortArray): Float {
+    if (samples.isEmpty()) return 0f
+    var sum = 0.0
+    for (s in samples) {
+      val v = s.toDouble()
+      sum += v * v
+    }
+    val rms = sqrt(sum / samples.size)
+    return (rms / 8000.0).toFloat().coerceIn(0f, 1f)
   }
 
   private fun decodePhoto(photo: PhotoData): Bitmap? =

@@ -41,12 +41,22 @@ Iris (**Project 1**) is intentionally built as a decoupled **hardware I/O bridge
 Endpoint: `ws://<host>:<port>/ws`  
 Auth Header: `Authorization: Bearer <token>`
 
-### Client -> Server (`query`)
+### Client -> Server (`query` / `capture`)
 ```json
 {
   "type": "query",
   "id": "uuid",
   "text": "What am I looking at?",
+  "mimeType": "image/jpeg",
+  "imageBase64": "<optional base64 JPEG>",
+  "timestamp": 1797246000000
+}
+```
+```json
+{
+  "type": "capture",
+  "id": "uuid",
+  "text": "Note to self: check router password",
   "mimeType": "image/jpeg",
   "imageBase64": "<optional base64 JPEG>",
   "timestamp": 1797246000000
@@ -69,6 +79,8 @@ Auth Header: `Authorization: Bearer <token>`
 }
 ```
 
-## Why Compressed Camera Stream + 20s Idle Sleep?
-- Meta's Android DAT SDK pauses uncompressed (`compressVideo = false`) camera streams whenever the app goes into the background, whereas compressed streams stay alive with the screen locked.
-- Keeping the camera off until a double-action (`Talk + See`) or vision keyword triggers it—and shutting it down after 20 seconds of inactivity—significantly extends Ray-Ban Meta Gen 2 battery life.
+## Module 2 Design Notes
+- **Hardware Button Triggers (`mwdat-inputs`):** `WearablesManager` attaches `InputsConfiguration(CAPTURE_BUTTON, CAPTOUCH, ACTION_BUTTON)` once `DeviceSessionState.STARTED` is reached, mapping `DOUBLE_PRESS` (or two `SHORT_PRESS` events within 420ms) to `TALK_WITH_VISION`, single `SHORT_PRESS` to `TALK`, and `Back`/`Button` to `INTERRUPT`. Capability denial in Developer Center degrades gracefully.
+- **Native 16kHz PCM Audio (`AudioCodec.PCM`):** Optional `audioStream` collector runs on `Dispatchers.IO` before `stream.start()` and cancels before `camera.close()`, feeding `IrisAudioController`'s local VAD gate.
+- **Silent Local VAD + Follow-Up Window:** `IrisAudioController` uses an adaptive RMS noise-floor VAD thread (`16kHz` mono) in `WAKE_WORD` and `CONTINUOUS` modes so `SpeechRecognizer` only starts on speech onset (eliminating idle restart beeps), and re-opens the mic when a spoken reply ends with `?`.
+- **Why Compressed Camera Stream + 20s Idle Sleep?** Meta's Android DAT SDK pauses uncompressed (`compressVideo = false`) streams when backgrounded; compressed streams survive lock screen, while 20s idle sleep preserves Gen 2 battery.

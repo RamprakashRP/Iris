@@ -24,11 +24,11 @@
 ## Module 2 — Hands-Free Glasses UX & Hardware Inputs
 *Goal: True eyes-free operation without touching the S26 Ultra.*
 
-- [ ] **M2.1** **Glasses Hardware Button Triggers (`mwdat-inputs`):** Single-press capture button to talk, double-press to talk *with* vision snapshot (requires `Inputs` capability approval in Meta Developer Center).
-- [ ] **M2.2** **Glasses Native Audio Stream (`AudioCodec.PCM` via `camera.stream.audioStream`):** Investigate capturing 16kHz PCM directly from `StreamConfiguration` (as in Meta's `BirdSpotter` sample) to avoid Bluetooth SCO/HFP switching hiccups when phone is locked.
-- [ ] **M2.3** **Follow-Up Conversation Window:** If Iris's spoken reply ends with a question (`?`), automatically re-open the mic for ~5 seconds without requiring a wake word or button press.
-- [ ] **M2.4** **Offline Wake-Word Engine:** Replace continuous Android `SpeechRecognizer` loop (which beeps/drains battery and relies on Google speech service) with a lightweight local wake-word engine (e.g., Porcupine / openWakeWord / Silero VAD) so mic audio only streams to STT after `"Hey Iris"` is heard.
-- [ ] **M2.5** **Quick Capture Voice Shortcuts:** Commands like *"Save this"*, *"Note to self: ..."* that snap a photo + transcribe straight into notes.
+- [x] **M2.1** **Glasses Hardware Button Triggers (`mwdat-inputs`):** Single-press capture button to talk, double-press to talk *with* vision snapshot (requires `Inputs` capability approval in Meta Developer Center).
+- [x] **M2.2** **Glasses Native Audio Stream (`AudioCodec.PCM` via `camera.stream.audioStream`):** Investigate capturing 16kHz PCM directly from `StreamConfiguration` (as in Meta's `BirdSpotter` sample) to avoid Bluetooth SCO/HFP switching hiccups when phone is locked.
+- [x] **M2.3** **Follow-Up Conversation Window:** If Iris's spoken reply ends with a question (`?`), automatically re-open the mic for ~5 seconds without requiring a wake word or button press.
+- [x] **M2.4** **Offline Wake-Word Engine:** Replace continuous Android `SpeechRecognizer` loop (which beeps/drains battery and relies on Google speech service) with a lightweight local wake-word / voice-activity detector so mic audio only streams to STT after `"Hey Iris"` (or speech onset) is heard.
+- [x] **M2.5** **Quick Capture Voice Shortcuts:** Commands like *"Save this"*, *"Note to self: ..."* that snap a photo + transcribe straight into notes.
 
 ---
 

@@ -53,6 +53,19 @@ wss.on("connection", (ws, req) => {
       return;
     }
 
+    if (msg.type === "capture") {
+      try {
+        const reply = await saveQuickCapture(msg);
+        console.log(`[Capture] ${reply}`);
+        ws.send(JSON.stringify({ type: "reply", id: msg.id, text: reply }));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[Capture Error] ${message}`);
+        ws.send(JSON.stringify({ type: "error", id: msg.id, message }));
+      }
+      return;
+    }
+
     if (msg.type !== "query" || !msg.text) return;
 
     const hasImage = Boolean(msg.imageBase64);
@@ -88,6 +101,49 @@ server.listen(PORT, "0.0.0.0", () => {
   }
   console.log("========================================");
 });
+
+async function saveQuickCapture(msg) {
+  const capturesDir = path.resolve("captures");
+  fs.mkdirSync(capturesDir, { recursive: true });
+
+  const now = new Date();
+  const dateStr = now.toISOString().slice(0, 10);
+  const timeStr = now.toTimeString().slice(0, 8);
+  const noteFile = path.join(capturesDir, `${dateStr}.md`);
+
+  let rawText = String(msg.text || "").trim();
+  rawText = rawText
+    .replace(/^(note to self|take a note|note|save this|capture this|remember this)\s*[:,-]?\s*/i, "")
+    .trim();
+
+  let imageFileName = null;
+  if (msg.imageBase64) {
+    imageFileName = `capture-${Date.now()}.jpg`;
+    fs.writeFileSync(path.join(capturesDir, imageFileName), Buffer.from(msg.imageBase64, "base64"));
+  }
+
+  let caption = rawText;
+  if (!caption && msg.imageBase64) {
+    try {
+      caption = await askGemini(
+        "Give a 1-sentence label describing what is shown in this saved photo.",
+        msg.imageBase64,
+        msg.mimeType || "image/jpeg",
+      );
+    } catch {
+      caption = "Saved photo capture";
+    }
+  }
+  if (!caption) caption = "Quick note";
+
+  const entryLines = [`- [${timeStr}] ${caption}`];
+  if (imageFileName) {
+    entryLines.push(`  - ![Capture](${imageFileName})`);
+  }
+  fs.appendFileSync(noteFile, `${entryLines.join("\n")}\n`, "utf8");
+
+  return imageFileName ? `Saved photo note to ${dateStr}.` : `Saved note: ${caption}`;
+}
 
 async function askGemini(text, imageBase64, mimeType) {
   if (!GEMINI_API_KEY || GEMINI_API_KEY === "your_gemini_api_key_here") {

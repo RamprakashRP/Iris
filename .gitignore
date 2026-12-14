@@ -20,6 +20,7 @@ local.properties
 bridge-server/node_modules/
 bridge-server/.env
 bridge-server/.bridge-token
+bridge-server/captures/
 npm-debug.log*
 
 # OS / Editor

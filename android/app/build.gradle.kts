@@ -63,5 +63,6 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.mwdat.core)
   implementation(libs.mwdat.camera)
+  implementation(libs.mwdat.inputs)
   implementation(libs.mwdat.mockdevice)
 }
