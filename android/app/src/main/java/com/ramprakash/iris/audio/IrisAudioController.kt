@@ -102,6 +102,7 @@ class IrisAudioController(
   private var noiseFloor = 220.0
   private var consecutiveSpeechFrames = 0
   private var clientErrorRetries = 0
+  private var lastPartialTranscript = ""
   private val preRollLock = Any()
   private val preRollFrames = ArrayDeque<ShortArray>(PRE_ROLL_FRAMES + 2)
   @Volatile private var activePipeReadFd: ParcelFileDescriptor? = null
@@ -328,10 +329,14 @@ class IrisAudioController(
     vadThread = null
   }
 
-  private fun closePipeResources() {
+  private fun finishPipeWriteOnly() {
     pipeStreaming = false
     runCatching { activePipeOutputStream?.close() }
     activePipeOutputStream = null
+  }
+
+  private fun closePipeResources() {
+    finishPipeWriteOnly()
     runCatching { activePipeReadFd?.close() }
     activePipeReadFd = null
   }
@@ -573,6 +578,8 @@ class IrisAudioController(
       object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
           clientErrorRetries = 0
+          lastPartialTranscript = ""
+          Log.d(TAG, "SpeechRecognizer ready")
         }
 
         override fun onBeginningOfSpeech() {}
@@ -582,17 +589,30 @@ class IrisAudioController(
         override fun onBufferReceived(buffer: ByteArray?) {}
 
         override fun onEndOfSpeech() {
-          closePipeResources()
+          // Only signal EOF on the write end; keep readFd open until onResults/onError arrives.
+          finishPipeWriteOnly()
           _state.update { it.copy(isListening = false) }
         }
 
         override fun onError(error: Int) {
           val wasPipe = activePipeReadFd != null || pipeStreaming
+          val rescuedPartial = lastPartialTranscript.trim()
+          lastPartialTranscript = ""
           closePipeResources()
+          val bypassWakeOnce = suppressWakeFilterOnce
           suppressWakeFilterOnce = false
           _state.update {
             it.copy(isListening = false, isFollowUpWindow = false, partialTranscript = "")
           }
+          Log.w(TAG, "SpeechRecognizer onError=$error (wasPipe=$wasPipe, partial='$rescuedPartial')")
+
+          if ((error == SpeechRecognizer.ERROR_NO_MATCH ||
+                  error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+              rescuedPartial.isNotEmpty() &&
+              dispatchRecognizedText(rescuedPartial, bypassWakeOnce)) {
+            return
+          }
+
           val isClientBusyError =
               error == SpeechRecognizer.ERROR_CLIENT ||
                   error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
@@ -633,38 +653,22 @@ class IrisAudioController(
           clientErrorRetries = 0
           val bypassWakeOnce = suppressWakeFilterOnce
           suppressWakeFilterOnce = false
-          _state.update {
-            it.copy(isListening = false, isFollowUpWindow = false, partialTranscript = "")
-          }
-          val text =
+          val finalText =
               results
                   ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                   ?.firstOrNull()
                   ?.trim()
                   .orEmpty()
+          val text = finalText.ifEmpty { lastPartialTranscript.trim() }
+          lastPartialTranscript = ""
 
-          if (text.isNotEmpty()) {
-            if (bypassWakeOnce) {
-              playTone(ToneGenerator.TONE_PROP_ACK)
-              onFinalTranscript(text)
-              return
-            }
-            when (val match = matchWakeWord(text)) {
-              is WakeMatch.Query -> {
-                playTone(ToneGenerator.TONE_PROP_ACK)
-                onFinalTranscript(match.text)
-                return
-              }
-              WakeMatch.WakeWordOnly -> {
-                // User said just "Hey Iris" and paused — chime and open follow-up command window.
-                suppressWakeFilterOnce = true
-                _state.update { it.copy(isFollowUpWindow = true) }
-                playTone(ToneGenerator.TONE_PROP_BEEP)
-                beginRecognizerInternal(silenceMillis = 1600L)
-                return
-              }
-              WakeMatch.NotFound -> Unit
-            }
+          _state.update {
+            it.copy(isListening = false, isFollowUpWindow = false, partialTranscript = "")
+          }
+          Log.d(TAG, "SpeechRecognizer onResults='$text' (bypassWake=$bypassWakeOnce)")
+
+          if (text.isNotEmpty() && dispatchRecognizedText(text, bypassWakeOnce)) {
+            return
           }
           if (continuousLoop && !_state.value.isSpeaking) {
             mainHandler.postDelayed({ armVadMonitor() }, 250L)
@@ -677,18 +681,57 @@ class IrisAudioController(
                   ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                   ?.firstOrNull()
                   .orEmpty()
+          if (partial.isNotBlank()) {
+            lastPartialTranscript = partial
+          }
           _state.update { it.copy(partialTranscript = partial) }
         }
 
         override fun onEvent(eventType: Int, params: Bundle?) {}
       }
 
+  private fun dispatchRecognizedText(text: String, bypassWakeOnce: Boolean): Boolean {
+    if (bypassWakeOnce) {
+      playTone(ToneGenerator.TONE_PROP_ACK)
+      onFinalTranscript(text)
+      return true
+    }
+    return when (val match = matchWakeWord(text)) {
+      is WakeMatch.Query -> {
+        playTone(ToneGenerator.TONE_PROP_ACK)
+        onFinalTranscript(match.text)
+        true
+      }
+      WakeMatch.WakeWordOnly -> {
+        suppressWakeFilterOnce = true
+        _state.update { it.copy(isFollowUpWindow = true) }
+        playTone(ToneGenerator.TONE_PROP_BEEP)
+        beginRecognizerInternal(silenceMillis = 1600L)
+        true
+      }
+      WakeMatch.NotFound -> {
+        Log.d(TAG, "Wake word '$wakeWord' not matched in '$text'")
+        false
+      }
+    }
+  }
+
   private fun matchWakeWord(raw: String): WakeMatch {
     if (!useWakeWordFilter) return WakeMatch.Query(raw)
     val lower = raw.lowercase(Locale.US)
     val candidates =
         if (wakeWord == "hey iris") {
-          listOf("hey iris", "hi iris", "ok iris", "a iris", "hey virus", "iris")
+          listOf(
+              "hey iris",
+              "hi iris",
+              "ok iris",
+              "a iris",
+              "high iris",
+              "hey virus",
+              "hey ires",
+              "hey iries",
+              "iris",
+          )
         } else {
           listOf(wakeWord)
         }

@@ -4,6 +4,23 @@
 
 ---
 
+## Log Entry #16 — Fix Pipe Premature Read-Close & Rescue Partial Transcripts on Speech End
+**Date:** 2026-12-14  
+**Trigger:** User saw blue partial text (`"Hearing: ..."`) disappear on sentence completion without triggering a query.
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Split `finishPipeWriteOnly()` (called on `onEndOfSpeech` to signal EOF) from `closePipeResources()` (called only on `onResults`/`onError` so `readFd` is never closed before final recognition results arrive).
+  - Cached `lastPartialTranscript` to rescue transcripts if `onResults` arrives empty or `ERROR_NO_MATCH`/`ERROR_SPEECH_TIMEOUT` fires immediately after partial results.
+  - Added phonetic wake variants (`"hey ires"`, `"hey iries"`, `"high iris"`) and `Log.d` diagnostics for `onResults`/`onError`/wake matching.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Pipe FD Teardown Timing** | Close `writeStream` on `onEndOfSpeech`; close `readFd` only on `onResults`/`onError` | Closing both FDs in `onEndOfSpeech` | Closing `readFd` in `onEndOfSpeech` tore down the audio pipe before `SpeechRecognizer` finished emitting final results, causing partial blue text to vanish with no query sent. |
+
+---
+
 ## Log Entry #15 — Fix VAD + Wake Word Pre-Roll Clipping (`EXTRA_AUDIO_SOURCE` Pipe)
 **Date:** 2026-12-14  
 **Trigger:** User tested `VAD + Hey Iris` and observed the VAD meter detect voice and vanish without running the query (because `"Hey Iris"` was spoken during the VAD handoff gap before `SpeechRecognizer` opened).
