@@ -68,8 +68,8 @@ class IrisAudioController(
     private const val SAMPLE_RATE = 16_000
     private const val FRAME_SAMPLES = 480 // 30ms @ 16kHz
     private const val PRE_ROLL_FRAMES = 22 // ~660ms pre-roll so wake word isn't clipped
-    private const val SPEECH_ONSET_FRAMES = 4 // ~120ms sustained voice
-    private const val MIN_RMS_THRESHOLD = 650.0
+    private const val SPEECH_ONSET_FRAMES = 5 // ~150ms sustained voice
+    private const val MIN_RMS_THRESHOLD = 780.0
   }
 
   private sealed interface WakeMatch {
@@ -730,7 +730,6 @@ class IrisAudioController(
               "hey virus",
               "hey ires",
               "hey iries",
-              "iris",
           )
         } else {
           listOf(wakeWord)

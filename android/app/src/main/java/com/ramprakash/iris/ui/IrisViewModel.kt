@@ -58,23 +58,30 @@ data class IrisUiState(
 class IrisViewModel(application: Application) : AndroidViewModel(application) {
   companion object {
     private const val PREFS = "iris_prefs"
-    private val VISION_KEYWORDS =
+    private val VISION_PHRASE_PATTERNS =
         listOf(
-            "this",
-            "that",
-            "look",
-            "see",
-            "seeing",
+            "what is this",
+            "what is that",
+            "what's this",
+            "what's that",
+            "what am i looking at",
+            "what do you see",
+            "in front of me",
+            "look at this",
+            "look at that",
             "looking at",
-            "read",
-            "what is",
-            "identify",
-            "camera",
-            "photo",
-            "picture",
-            "describe",
-            "show",
-        )
+            "read this",
+            "read that",
+            "describe this",
+            "describe that",
+            "identify this",
+            "identify that",
+            "who is this",
+            "check this",
+            "take a photo",
+            "take a picture",
+            "glasses camera",
+        ).map { Regex("""\b${Regex.escape(it)}\b""") }
     private val QUICK_CAPTURE_PREFIXES =
         listOf(
             "save this",
@@ -351,7 +358,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
 
   private fun shouldAttachVision(text: String): Boolean {
     val lower = text.lowercase(Locale.US)
-    return VISION_KEYWORDS.any { lower.contains(it) }
+    return VISION_PHRASE_PATTERNS.any { it.containsMatchIn(lower) }
   }
 
   private fun appendMessage(fromUser: Boolean, text: String, hadImage: Boolean) {

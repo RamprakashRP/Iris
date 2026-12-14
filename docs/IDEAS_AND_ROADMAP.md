@@ -71,3 +71,4 @@
 - [ ] **M6.1** **Unified Agent Protocol v2:** Extend WebSocket schema with `sessionId`, `deviceId: "glasses"`, `approvalRequired`, and streaming text/audio chunks.
 - [ ] **M6.2** **Action Approval Gate on Phone/Glasses:** Sensitive actions requested by voice (sending emails, deleting files, payments, running PC commands) pause and request either a voice confirmation code or a Samsung push-notification tap before Project 2 executes them.
 - [ ] **M6.3** **Home Visual Reference Memory:** Walk around rooms taking reference photos (*"this is my desk lamp"*) so Project 2 resolves *"turn off that lamp"* accurately.
+- [ ] **M6.4** **Location Context & Live Tools (Weather / Web / Calendar):** Pass optional phone city/GPS context (when permitted) and wire live weather/web/calendar tools in Project 2 so queries like *"What is the weather?"* answer with real-time local data instead of asking for your location.

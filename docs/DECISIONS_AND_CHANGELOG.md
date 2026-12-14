@@ -4,6 +4,26 @@
 
 ---
 
+## Log Entry #17 — Fix False Vision Triggers ("what is...") & Tighten Wake-Word Sensitivity
+**Date:** 2026-12-14  
+**Trigger:** Asking *"what is the weather"* accidentally captured a photo, background movie dialogue triggered wake/VAD, and Gemini asked for location due to no weather/GPS tool yet.
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/ui/IrisViewModel.kt`:
+  - Replaced overly broad substring matching (`"what is"`, `"this"`, `"that"`, `"show"`, `"look"`) with word-boundary visual phrases (`VISION_PHRASE_PATTERNS`, e.g., `"what is this"`, `"what am i looking at"`, `"look at this"`, `"read this"`).
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Removed bare `"iris"` from default wake candidates (requiring greeting prefix like `"hey iris"` / `"hi iris"` / `"ok iris"`).
+  - Raised `MIN_RMS_THRESHOLD` to `780.0` and `SPEECH_ONSET_FRAMES` to `5` to reduce false triggers from TV/movie dialogue.
+- Logged **M6.4** (*Location Context & Live Tools*) in `docs/IDEAS_AND_ROADMAP.md`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Vision Intent Matching** | Word-boundary visual phrases (`"what is this"`, `"look at that"`) | Broad single keywords (`"what is"`, `"show"`, `"this"`) | `"what is"` matched non-visual queries like *"what is the weather"*, wasting glasses battery and adding latency. |
+| **Wake-Word Precision** | Require greeting prefix + higher VAD floor (`780.0`, 5 frames) | Matching bare `"iris"` at lower RMS | Prevents ambient TV/movie speech from false-triggering camera/LLM calls. |
+
+---
+
 ## Log Entry #16 — Fix Pipe Premature Read-Close & Rescue Partial Transcripts on Speech End
 **Date:** 2026-12-14  
 **Trigger:** User saw blue partial text (`"Hearing: ..."`) disappear on sentence completion without triggering a query.
