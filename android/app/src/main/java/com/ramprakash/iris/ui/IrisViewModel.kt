@@ -120,6 +120,10 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
         }
       }
     }
+
+    if (_uiState.value.homeHost.isNotBlank() || _uiState.value.awayHost.isNotBlank()) {
+      connectServer()
+    }
   }
 
   fun attachCameraPermissionRequester(requester: suspend () -> PermissionStatus) {

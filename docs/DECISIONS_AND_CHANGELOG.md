@@ -4,6 +4,24 @@
 
 ---
 
+## Log Entry #10 — Pure OLED Dark UI & Auto-Connect on App Launch
+**Date:** 2026-12-14  
+**Trigger:** User requested a darker OLED-friendly UI (less grey), direct/automatic server connection on launch, and push of the DAT re-init fix (blocked earlier because S26 Ultra USB `adb` showed `offline`).
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/ui/IrisViewModel.kt` to automatically call `connectServer()` on startup when a Home or Away host is already saved.
+- Updated `android/app/src/main/java/com/ramprakash/iris/ui/IrisScreen.kt`:
+  - Switched theme to pure OLED black (`#000000`) background, deep obsidian cards (`#080B10`), and subtle `1.dp` (`#181E29`) borders.
+  - Added horizontal scrolling to the Listen Mode `FilterChip` row and replaced deprecated `Icons.Default.Send` with `Icons.AutoMirrored.Filled.Send`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Color Palette** | Pure `#000000` OLED black + `#080B10` cards | Slate grey `#0D1117` / `#161B22` | Looks sleeker on Samsung S26 Ultra's AMOLED display and saves OLED power when the screen is on. |
+| **Server Auto-Connect** | Auto-connect in `IrisViewModel.init` when host is saved | Manual connect click every launch | Enables true "direct connect" hands-free workflow upon opening Iris. |
+
+---
+
 ## Log Entry #9 — Wi-Fi Bridge Verified, Push-Every-Prompt Rule & DAT Re-Init Fix
 **Date:** 2026-12-14  
 **Trigger:** User confirmed `Server (home)` turned green over Wi-Fi after firewall/IP setup, updated Git rule so every prompt's minor commit is also pushed to `origin`, and reported `DAT init failed: Wearables has already initialised` + `Glasses disconnected` on phone.

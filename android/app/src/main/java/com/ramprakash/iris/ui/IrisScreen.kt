@@ -1,8 +1,10 @@
 package com.ramprakash.iris.ui
 
 import android.app.Activity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,12 +19,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,15 +58,19 @@ import androidx.compose.ui.unit.dp
 import com.ramprakash.iris.audio.ListenMode
 import com.ramprakash.iris.network.ConnectionState
 
+private val IrisCardBorder = BorderStroke(1.dp, Color(0xFF181E29))
+
 private val IrisDarkColors =
     darkColorScheme(
         primary = Color(0xFF38BDF8),
-        onPrimary = Color(0xFF082F49),
-        secondary = Color(0xFF34D399),
-        background = Color(0xFF0D1117),
-        surface = Color(0xFF161B22),
-        onBackground = Color(0xFFE6EDF3),
-        onSurface = Color(0xFFE6EDF3),
+        onPrimary = Color(0xFF031926),
+        secondary = Color(0xFF10B981),
+        background = Color(0xFF000000),
+        surface = Color(0xFF080B10),
+        surfaceVariant = Color(0xFF0E131B),
+        outline = Color(0xFF232B38),
+        onBackground = Color(0xFFF3F4F6),
+        onSurface = Color(0xFFF3F4F6),
     )
 
 @Composable
@@ -96,8 +103,9 @@ fun IrisAppRoot(
         if (!err.isNullOrBlank()) {
           item {
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF3B1219)),
-                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF22090D)),
+                border = BorderStroke(1.dp, Color(0xFF5C1A24)),
+                shape = RoundedCornerShape(14.dp),
             ) {
               Row(
                   modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -105,6 +113,7 @@ fun IrisAppRoot(
                   horizontalArrangement = Arrangement.SpaceBetween,
               ) {
                 Text(err, color = Color(0xFFFCA5A5), modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = { viewModel.clearError() }) { Text("Dismiss") }
               }
             }
@@ -150,6 +159,7 @@ fun IrisAppRoot(
           item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+                border = IrisCardBorder,
                 shape = RoundedCornerShape(14.dp),
             ) {
               Column(modifier = Modifier.padding(12.dp)) {
@@ -185,7 +195,7 @@ fun IrisAppRoot(
                   manualPrompt = ""
                 },
             ) {
-              Icon(Icons.Default.Send, contentDescription = "Send")
+              Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
           }
         }
@@ -206,6 +216,7 @@ private fun HeaderStatusCard(
 ) {
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      border = IrisCardBorder,
       shape = RoundedCornerShape(16.dp),
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
@@ -277,6 +288,7 @@ private fun VoiceActionCard(
 ) {
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      border = IrisCardBorder,
       shape = RoundedCornerShape(16.dp),
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -320,7 +332,10 @@ private fun VoiceActionCard(
         }
       }
 
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         ListenMode.entries.forEach { mode ->
           FilterChip(
               selected = state.listenMode == mode,
@@ -358,6 +373,7 @@ private fun GlassesCard(
 ) {
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      border = IrisCardBorder,
       shape = RoundedCornerShape(16.dp),
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -367,7 +383,10 @@ private fun GlassesCard(
           style = MaterialTheme.typography.bodySmall,
           color = Color(0xFF9CA3AF),
       )
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         if (!state.glasses.isRegistered) {
           Button(onClick = onConnectGlasses) { Text("Connect via Meta AI") }
         } else {
@@ -397,6 +416,7 @@ private fun ServerSettingsCard(
 
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      border = IrisCardBorder,
       shape = RoundedCornerShape(16.dp),
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -415,7 +435,10 @@ private fun ServerSettingsCard(
           modifier = Modifier.fillMaxWidth(),
           singleLine = true,
       )
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         OutlinedTextField(
             value = port,
             onValueChange = { port = it },
@@ -441,7 +464,10 @@ private fun ServerSettingsCard(
           modifier = Modifier.fillMaxWidth(),
           singleLine = true,
       )
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         Button(
             onClick = {
               onSave(homeHost, awayHost, port, token)
@@ -467,8 +493,9 @@ private fun MessageBubble(msg: ChatMessage) {
     Card(
         colors =
             CardDefaults.cardColors(
-                containerColor = if (msg.fromUser) Color(0xFF0C4A6E) else IrisDarkColors.surface,
+                containerColor = if (msg.fromUser) Color(0xFF06283D) else IrisDarkColors.surface,
             ),
+        border = IrisCardBorder,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth(0.88f),
     ) {
