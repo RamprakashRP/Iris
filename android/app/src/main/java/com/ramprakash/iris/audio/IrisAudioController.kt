@@ -27,6 +27,8 @@ import java.io.OutputStream
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -107,6 +109,8 @@ class IrisAudioController(
   private val preRollFrames = ArrayDeque<ShortArray>(PRE_ROLL_FRAMES + 2)
   @Volatile private var activePipeReadFd: ParcelFileDescriptor? = null
   @Volatile private var activePipeOutputStream: OutputStream? = null
+  @Volatile private var pipeQueue: LinkedBlockingQueue<ShortArray>? = null
+  private var pipeWriterThread: Thread? = null
   @Volatile private var pipeDisabledForSession = false
 
   init {
@@ -331,6 +335,9 @@ class IrisAudioController(
 
   private fun finishPipeWriteOnly() {
     pipeStreaming = false
+    pipeQueue = null
+    pipeWriterThread?.interrupt()
+    pipeWriterThread = null
     runCatching { activePipeOutputStream?.close() }
     activePipeOutputStream = null
   }
@@ -398,17 +405,8 @@ class IrisAudioController(
         val slice = if (read == buf.size) buf else buf.copyOf(read)
 
         if (pipeStreaming) {
-          val out = activePipeOutputStream
-          if (out == null) break
-          runCatching {
-                writePcmLittleEndian(out, slice)
-                out.flush()
-              }
-              .onFailure { breakLoop ->
-                Log.d(TAG, "Pipe write closed: ${breakLoop.message}")
-                pipeStreaming = false
-              }
-          if (!pipeStreaming) break
+          val q = pipeQueue ?: break
+          q.offer(slice)
           continue
         }
 
@@ -478,26 +476,50 @@ class IrisAudioController(
           val pipe = ParcelFileDescriptor.createPipe()
           val readFd = pipe[0]
           val writeStream = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+          val queue = LinkedBlockingQueue<ShortArray>()
           activePipeReadFd = readFd
           activePipeOutputStream = writeStream
+          pipeQueue = queue
           pipeStreaming = true
 
-          // Drip-feed ~660ms pre-roll (containing "Hey Iris") slightly paced so buffer doesn't overflow.
           val preRoll = snapshotPreRoll()
           for (frame in preRoll) {
-            if (!pipeStreaming) break
-            writePcmLittleEndian(writeStream, frame)
-            writeStream.flush()
-            Thread.sleep(10L)
+            queue.offer(frame)
           }
 
+          // Start SpeechRecognizer immediately on main thread while writer thread drains pre-roll + live frames.
           mainHandler.post {
             _state.update { it.copy(isVadArmed = false, micLevel = 0f) }
             if (!useWakeWordFilter) {
               playTone(ToneGenerator.TONE_PROP_BEEP)
             }
-            launchSpeechRecognizer(silenceMillis = 1400L, audioSourceReadFd = readFd)
+            launchSpeechRecognizer(silenceMillis = 2200L, audioSourceReadFd = readFd)
           }
+
+          pipeWriterThread =
+              Thread(
+                      {
+                        try {
+                          var preRollRemaining = preRoll.size
+                          while (pipeStreaming) {
+                            val chunk = queue.poll(50, TimeUnit.MILLISECONDS) ?: continue
+                            writePcmLittleEndian(writeStream, chunk)
+                            writeStream.flush()
+                            if (preRollRemaining > 0) {
+                              preRollRemaining -= 1
+                              Thread.sleep(10L)
+                            }
+                          }
+                        } catch (_: InterruptedException) {
+                          // Normal shutdown on finishPipeWriteOnly()
+                        } catch (e: Exception) {
+                          Log.d(TAG, "Pipe writer ended: ${e.message}")
+                          pipeStreaming = false
+                        }
+                      },
+                      "IrisPipeWriter",
+                  )
+                  .apply { start() }
           true
         }
         .getOrElse { e ->
@@ -507,7 +529,7 @@ class IrisAudioController(
         }
   }
 
-  private fun beginRecognizerInternal(silenceMillis: Long = 1400L) {
+  private fun beginRecognizerInternal(silenceMillis: Long = 2200L) {
     if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
       _state.update { it.copy(error = "Speech recognition service unavailable on device.") }
       return
@@ -549,6 +571,10 @@ class IrisAudioController(
           putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
           putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
           putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMillis)
+          putExtra(
+              RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+              maxOf(1600L, silenceMillis - 400L),
+          )
           if (audioSourceReadFd != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, audioSourceReadFd)
             putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
@@ -706,7 +732,7 @@ class IrisAudioController(
         suppressWakeFilterOnce = true
         _state.update { it.copy(isFollowUpWindow = true) }
         playTone(ToneGenerator.TONE_PROP_BEEP)
-        beginRecognizerInternal(silenceMillis = 1600L)
+        beginRecognizerInternal(silenceMillis = 2200L)
         true
       }
       WakeMatch.NotFound -> {
@@ -718,7 +744,7 @@ class IrisAudioController(
 
   private fun matchWakeWord(raw: String): WakeMatch {
     if (!useWakeWordFilter) return WakeMatch.Query(raw)
-    val lower = raw.lowercase(Locale.US)
+    val lower = raw.lowercase(Locale.US).trim()
     val candidates =
         if (wakeWord == "hey iris") {
           listOf(
@@ -727,6 +753,8 @@ class IrisAudioController(
               "ok iris",
               "a iris",
               "high iris",
+              "hey harris",
+              "hi harris",
               "hey virus",
               "hey ires",
               "hey iries",
@@ -736,8 +764,17 @@ class IrisAudioController(
         }
     for (candidate in candidates) {
       val idx = lower.indexOf(candidate)
-      if (idx >= 0) {
-        val after = raw.substring(idx + candidate.length).trim(' ', ',', '.', ':', ';', '!', '?')
+      if (idx in 0..16) {
+        val after = raw.trim().substring(idx + candidate.length).trim(' ', ',', '.', ':', ';', '!', '?')
+        return if (after.isNotEmpty()) WakeMatch.Query(after) else WakeMatch.WakeWordOnly
+      }
+    }
+    if (wakeWord == "hey iris") {
+      // Also match clipped single-word wake variants ONLY when spoken at the start of an utterance.
+      val prefixMatch = Regex("""^(?:iris|harris|aries)\b[,:;!?\s]*""").find(lower)
+      if (prefixMatch != null) {
+        val after =
+            raw.trim().substring(prefixMatch.value.length).trim(' ', ',', '.', ':', ';', '!', '?')
         return if (after.isNotEmpty()) WakeMatch.Query(after) else WakeMatch.WakeWordOnly
       }
     }

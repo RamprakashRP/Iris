@@ -4,6 +4,24 @@
 
 ---
 
+## Log Entry #18 — Async Pipe Writer & Start-Anchored Wake Aliases (`"Harris"` / `"Iris"`)
+**Date:** 2026-12-14  
+**Trigger:** `adb logcat` revealed two causes of mid-sentence cutoffs and missed wake words: `Thread.sleep` during pre-roll stalled `AudioRecord.read()`, and Google STT transcribed `"Hey Iris"` as `"Harris"` or `"Iris ..."`.
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Offloaded pre-roll + live PCM pipe writes to a `LinkedBlockingQueue` + `IrisPipeWriter` thread so `AudioRecord.read()` never drops frames.
+  - Increased silence timeout (`EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS = 2200L`) to avoid cutting off mid-sentence pauses.
+  - Anchored wake matching near the start of utterances and added `"hey harris"` + start-of-utterance `^(?:iris|harris|aries)\b` matching (opening a follow-up window if spoken alone).
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Async Pipe Writer** | `LinkedBlockingQueue` + `IrisPipeWriter` thread | Sleeping on the `AudioRecord.read()` thread | Blocking `AudioRecord` for 220ms dropped live speech frames and caused bursty audio that made `SpeechRecognizer` cut off mid-sentence. |
+| **Start-Anchored Phonetic Aliases** | Match `^(iris\|harris\|aries)` only at utterance start | Matching anywhere / strict `"hey iris"` only | Google STT frequently transcribes `"Hey Iris"` as `"Harris"` or `"Iris"`; anchoring to utterance start catches real wake triggers without false-triggering on movie dialogue. |
+
+---
+
 ## Log Entry #17 — Fix False Vision Triggers ("what is...") & Tighten Wake-Word Sensitivity
 **Date:** 2026-12-14  
 **Trigger:** Asking *"what is the weather"* accidentally captured a photo, background movie dialogue triggered wake/VAD, and Gemini asked for location due to no weather/GPS tool yet.
