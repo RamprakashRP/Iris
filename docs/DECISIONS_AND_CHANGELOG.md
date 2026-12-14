@@ -4,6 +4,22 @@
 
 ---
 
+## Log Entry #6 — Per-Prompt Minor Commits & Per-Module Major Push Rule
+**Date:** 2026-12-14  
+**Trigger:** User connected Samsung S26 Ultra (`R3GL70LYTVM`, currently `unauthorized` awaiting USB debugging prompt approval) and requested an agent governance rule for Git commits and pushes.
+
+### Changes Made
+- Updated `AGENTS.md` and `.agents/rules/workflow-governance.md` to enforce:
+  - A **minor commit** on every prompt summarizing what changed.
+  - A **major commit + `git push`** whenever a full module is completed, recording the active model/SDK specs.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Commit Cadence** | Minor local commit per prompt + Major commit & push per completed module (with model specs) | Ad-hoc commits or pushing half-finished prompts | Keeps granular undo/audit history locally for every prompt while ensuring GitHub `origin/main` receives clean, verified module milestones with exact model/SDK specs. |
+
+---
+
 ## Log Entry #5 — Live Gemini API Key Verification & Model Upgrade (`gemini-3.5-flash-lite`)
 **Date:** 2026-12-14  
 **Trigger:** User provided Gemini API key (`AQ.*` format); live verification showed `gemini-2.5-flash` returned HTTP 404 for new keys with Google recommending `gemini-3.5-flash-lite`.

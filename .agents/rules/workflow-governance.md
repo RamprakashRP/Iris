@@ -19,3 +19,7 @@ description: Enforces module-by-module execution, idea logging, and decision-rat
 3. **Mandatory Idea Capture (`docs/IDEAS_AND_ROADMAP.md`):**
    - Whenever the user mentions an idea ("we should also...", "what if later we...", "reduce cost by..."), log it with an ID (`M<module>.<n>`) under the appropriate module (or create a new module if needed) with status `[ ]`.
    - Mark items `[~]` while active and `[x]` only after verification passes.
+
+4. **Git Commit & Push Cadence:**
+   - **Per-Prompt Minor Commit:** After every prompt that modifies tracked files, stage clean tracked changes (never secrets) and create a concise minor commit (`chore:` / `feat:` / `fix:` / `docs:`) describing what was done.
+   - **Per-Module Major Commit + Push:** When all items in a module in `docs/IDEAS_AND_ROADMAP.md` are marked `[x]`, create a major milestone commit summarizing the completed module **and the active model/SDK specs** (e.g., primary/fallback Gemini models, Meta DAT SDK version, Android `minSdk`/`targetSdk`), then push to `origin main`.
