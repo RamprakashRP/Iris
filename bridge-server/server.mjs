@@ -203,9 +203,11 @@ function loadDotEnv(filePath) {
 function getLanIps() {
   const nets = os.networkInterfaces();
   const out = [];
-  for (const ifaces of Object.values(nets)) {
+  for (const [name, ifaces] of Object.entries(nets)) {
     for (const info of ifaces || []) {
-      if (info.family === "IPv4" && !info.internal) out.push(info.address);
+      if (info.family === "IPv4" && !info.internal && !info.address.startsWith("169.254.")) {
+        out.push(`${name}: ${info.address}`);
+      }
     }
   }
   return out;

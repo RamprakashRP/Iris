@@ -4,6 +4,20 @@
 
 ---
 
+## Log Entry #8 — Filter Link-Local IPs & Label Network Interfaces in Bridge Banner
+**Date:** 2026-12-14  
+**Trigger:** User hit `Socket closed` over Wi-Fi; diagnostics showed Windows Wi-Fi IP changed to `10.0.0.106` on a `Public` network profile without an inbound firewall rule for TCP `8765`, while link-local `169.254.*` interfaces cluttered discovery.
+
+### Changes Made
+- Updated `bridge-server/server.mjs` (`getLanIps`) to exclude `169.254.*` APIPA addresses and display interface names alongside active IPv4 addresses.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **LAN IP Display** | Label active non-APIPA IPv4 interfaces (`Wi-Fi: 10.0.0.106`) | Printing raw unlabelled IPs | Makes it immediately obvious which Wi-Fi IP to enter on the S26 Ultra if Windows switches networks or has VPN/virtual adapters. |
+
+---
+
 ## Log Entry #7 — Fix Startup Crash (`WearablesException` on `AutoDeviceSelector`)
 **Date:** 2026-12-14  
 **Trigger:** App crashed immediately on launch on Samsung S26 Ultra (`com.meta.wearable.dat.core.types.WearablesException` in `WearablesManager.<init>`).
