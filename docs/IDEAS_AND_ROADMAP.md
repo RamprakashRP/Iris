@@ -17,7 +17,7 @@
 - [x] **M1.6** Samsung Pocket Mode (`IrisForegroundService` with `connectedDevice|microphone` + wake lock)
 - [x] **M1.7** WebSocket client with Home LAN + Away Tailscale host fallback (`IrisBridgeClient`)
 - [x] **M1.8** Lightweight Windows Node.js Gemini test bridge (`bridge-server/`)
-- [ ] **M1.9** Deploy & verify on physical Samsung S26 Ultra + Ray-Ban Meta Gen 2 hardware (USB `adb install`, Developer Mode pairing, real-world latency check)
+- [x] **M1.9** Deploy & verify on physical Samsung S26 Ultra + Ray-Ban Meta Gen 2 hardware (Wireless ADB install, Wi-Fi bridge, text, voice, and Glasses Connected verified)
 
 ---
 

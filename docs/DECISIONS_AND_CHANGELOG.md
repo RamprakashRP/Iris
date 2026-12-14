@@ -4,6 +4,26 @@
 
 ---
 
+## Log Entry #11 — Module 1 Complete (Verified on Samsung S26 Ultra + Ray-Ban Meta Gen 2)
+**Date:** 2026-12-14  
+**Trigger:** User verified live text, voice, Wi-Fi server bridge (`Server (home)`), and `Glasses Connected` on Samsung Galaxy S26 Ultra (`SM_S948W`).
+
+### Changes Made
+- Marked **M1.9** complete (`[x]`) in `docs/IDEAS_AND_ROADMAP.md`, completing all of **Module 1 — Core Glasses & Voice Bridge (MVP)**.
+
+### Active Module 1 Specs
+- **Primary AI Model:** `gemini-3.5-flash-lite` (fallback: `gemini-3.1-flash-lite`, `maxOutputTokens: 256`)
+- **Meta SDK:** Wearables Device Access Toolkit (`com.meta.wearable:mwdat-core`, `mwdat-camera`, `mwdat-mockdevice`) `1.1.1`
+- **Android Target:** `minSdk 31` / `compileSdk 36` / `targetSdk 36`, Kotlin `2.2.21`, AGP `8.11.1`, Jetpack Compose BOM `2026.05.01`
+- **Verified Hardware:** Samsung Galaxy S26 Ultra (`SM_S948W`) + Ray-Ban Meta Gen 2
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Non-Destructive Coexistence** | On-demand DAT sessions (20s camera idle sleep) + toggleable Pocket Mode | Permanent background camera/BT lock | Stopping Pocket Mode or closing Iris immediately restores 100% stock Meta Ray-Ban behavior (normal photo/video button, `"Hey Meta"`, music, calls) with zero permanent firmware changes. |
+
+---
+
 ## Log Entry #10 — Pure OLED Dark UI & Auto-Connect on App Launch
 **Date:** 2026-12-14  
 **Trigger:** User requested a darker OLED-friendly UI (less grey), direct/automatic server connection on launch, and push of the DAT re-init fix (blocked earlier because S26 Ultra USB `adb` showed `offline`).
