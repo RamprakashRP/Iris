@@ -4,6 +4,20 @@
 
 ---
 
+## Log Entry #12 — Log Idea M5.5 (Work Even When Iris UI Is Closed + Master Toggle)
+**Date:** 2026-12-14  
+**Trigger:** User requested a future feature so Iris continues working even when the Iris app UI is closed, controlled by a single toggle button inside Iris.
+
+### Changes Made
+- Added **M5.5** (*True App-Closed Background Mode + In-App Master Toggle*) under **Module 5** in `docs/IDEAS_AND_ROADMAP.md`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Roadmap Placement & Architecture Note** | Module 5 (`M5.5`) — Service-owned `WearablesManager` / `AudioController` / `BridgeClient` | Leaving ownership in `IrisViewModel` | Currently `IrisViewModel.onCleared()` tears down audio, WebSocket, and DAT when the Activity is closed/swiped; moving ownership into `IrisForegroundService` (`START_STICKY`) with an in-app master toggle + notification Stop action enables headless operation while preserving 1-tap return to stock glasses behavior. |
+
+---
+
 ## Log Entry #11 — Module 1 Complete (Verified on Samsung S26 Ultra + Ray-Ban Meta Gen 2)
 **Date:** 2026-12-14  
 **Trigger:** User verified live text, voice, Wi-Fi server bridge (`Server (home)`), and `Glasses Connected` on Samsung Galaxy S26 Ultra (`SM_S948W`).

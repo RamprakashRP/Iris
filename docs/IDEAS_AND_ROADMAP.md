@@ -60,6 +60,7 @@
 - [ ] **M5.2** **TLS (`wss://`) or Tailscale-Only Binding:** Restrict bridge server bind to LAN/Tailscale interfaces and support `wss://` when outside Tailscale.
 - [ ] **M5.3** **On-Device Rolling Diagnostics Log + Export:** Store rotating connection/DAT/audio logs in app files for fast debugging via `adb` or UI viewer.
 - [ ] **M5.4** **Samsung One UI Battery & Permission Health Check:** In-app card detecting if `IGNORE_BATTERY_OPTIMIZATIONS` / Unrestricted battery is set on S26 Ultra with a 1-tap settings shortcut.
+- [ ] **M5.5** **True App-Closed Background Mode + In-App Master Toggle:** Move `WearablesManager`, `IrisAudioController`, and `IrisBridgeClient` ownership out of `IrisViewModel` into `IrisForegroundService` (`START_STICKY`) so Iris keeps working even after swiping the Iris UI closed from Recents, controlled by a single master on/off toggle inside Iris (plus a quick Stop action in the persistent notification / Samsung Quick Settings tile) to immediately return glasses to normal stock behavior.
 
 ---
 
