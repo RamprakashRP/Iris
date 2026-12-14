@@ -4,6 +4,23 @@
 
 ---
 
+## Log Entry #15 — Fix VAD + Wake Word Pre-Roll Clipping (`EXTRA_AUDIO_SOURCE` Pipe)
+**Date:** 2026-12-14  
+**Trigger:** User tested `VAD + Hey Iris` and observed the VAD meter detect voice and vanish without running the query (because `"Hey Iris"` was spoken during the VAD handoff gap before `SpeechRecognizer` opened).
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Added a `~660ms` PCM ring buffer (`preRollFrames`) inside local VAD.
+  - On API 33+, streams the pre-roll + live `AudioRecord` PCM into `SpeechRecognizer` via `RecognizerIntent.EXTRA_AUDIO_SOURCE` (`ParcelFileDescriptor.createPipe()`), with automatic fallback to direct mic if unsupported.
+  - Added flexible wake-word matching (`"hey iris"`, `"hi iris"`, `"ok iris"`, `"iris"`, etc.) and a wake-only follow-up prompt window when the user says just `"Hey Iris"` and pauses.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Wake-Word Pre-Roll Delivery** | `EXTRA_AUDIO_SOURCE` PCM pipe with ~660ms ring buffer + direct-mic fallback | Keeping 140ms mic handoff gap | Without pre-roll, the `"Hey Iris"` wake phrase is already finished before `SpeechRecognizer` opens, causing wake-word filtering to drop the request. Streaming pre-roll via pipe preserves the wake phrase with zero missed syllables. |
+
+---
+
 ## Log Entry #14 — Fix Speech Error 5 (`ERROR_CLIENT`), Expand Capture Triggers & Log Persona Idea (M4.4)
 **Date:** 2026-12-14  
 **Trigger:** Field testing revealed `Speech error code: 5` (`ERROR_CLIENT`), `"Test Capture"` hitting Gemini (which told the user to say `"Hey Meta"`), and user feedback requesting live video streaming clarification + expressive AI persona/emotion (`M4.4`).

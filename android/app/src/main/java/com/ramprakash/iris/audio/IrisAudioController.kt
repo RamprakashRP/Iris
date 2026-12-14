@@ -11,9 +11,11 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -21,6 +23,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.core.app.ActivityCompat
+import java.io.OutputStream
+import java.util.ArrayDeque
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.sqrt
@@ -63,8 +67,17 @@ class IrisAudioController(
     private const val TAG = "IrisAudioController"
     private const val SAMPLE_RATE = 16_000
     private const val FRAME_SAMPLES = 480 // 30ms @ 16kHz
-    private const val SPEECH_ONSET_FRAMES = 5 // ~150ms sustained voice
+    private const val PRE_ROLL_FRAMES = 22 // ~660ms pre-roll so wake word isn't clipped
+    private const val SPEECH_ONSET_FRAMES = 4 // ~120ms sustained voice
     private const val MIN_RMS_THRESHOLD = 650.0
+  }
+
+  private sealed interface WakeMatch {
+    data class Query(val text: String) : WakeMatch
+
+    data object WakeWordOnly : WakeMatch
+
+    data object NotFound : WakeMatch
   }
 
   private val appContext = context.applicationContext
@@ -84,10 +97,16 @@ class IrisAudioController(
 
   @Volatile private var externalPcmActive = false
   @Volatile private var vadRunning = false
+  @Volatile private var pipeStreaming = false
   private var vadThread: Thread? = null
   private var noiseFloor = 220.0
   private var consecutiveSpeechFrames = 0
   private var clientErrorRetries = 0
+  private val preRollLock = Any()
+  private val preRollFrames = ArrayDeque<ShortArray>(PRE_ROLL_FRAMES + 2)
+  @Volatile private var activePipeReadFd: ParcelFileDescriptor? = null
+  @Volatile private var activePipeOutputStream: OutputStream? = null
+  @Volatile private var pipeDisabledForSession = false
 
   init {
     initTts()
@@ -300,10 +319,43 @@ class IrisAudioController(
 
   private fun stopLocalAudioRecordThread() {
     vadRunning = false
+    closePipeResources()
     vadThread?.let { t ->
-      runCatching { t.join(250L) }
+      if (Thread.currentThread() !== t) {
+        runCatching { t.join(250L) }
+      }
     }
     vadThread = null
+  }
+
+  private fun closePipeResources() {
+    pipeStreaming = false
+    runCatching { activePipeOutputStream?.close() }
+    activePipeOutputStream = null
+    runCatching { activePipeReadFd?.close() }
+    activePipeReadFd = null
+  }
+
+  private fun recordPreRoll(samples: ShortArray) {
+    synchronized(preRollLock) {
+      if (preRollFrames.size >= PRE_ROLL_FRAMES) {
+        preRollFrames.removeFirst()
+      }
+      preRollFrames.addLast(samples.copyOf())
+    }
+  }
+
+  private fun snapshotPreRoll(): List<ShortArray> =
+      synchronized(preRollLock) { preRollFrames.toList().also { preRollFrames.clear() } }
+
+  private fun writePcmLittleEndian(out: OutputStream, samples: ShortArray) {
+    val bytes = ByteArray(samples.size * 2)
+    for (i in samples.indices) {
+      val s = samples[i].toInt()
+      bytes[i * 2] = (s and 0xFF).toByte()
+      bytes[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
+    }
+    out.write(bytes)
   }
 
   private fun runLocalAudioRecordVad() {
@@ -337,24 +389,42 @@ class IrisAudioController(
       val buf = ShortArray(FRAME_SAMPLES)
       while (vadRunning && continuousLoop) {
         val read = record.read(buf, 0, buf.size)
-        if (read > 0) {
-          val slice = if (read == buf.size) buf else buf.copyOf(read)
-          if (processVadFrame(slice)) {
-            break
-          }
+        if (read <= 0) continue
+        val slice = if (read == buf.size) buf else buf.copyOf(read)
+
+        if (pipeStreaming) {
+          val out = activePipeOutputStream
+          if (out == null) break
+          runCatching {
+                writePcmLittleEndian(out, slice)
+                out.flush()
+              }
+              .onFailure { breakLoop ->
+                Log.d(TAG, "Pipe write closed: ${breakLoop.message}")
+                pipeStreaming = false
+              }
+          if (!pipeStreaming) break
+          continue
+        }
+
+        if (processVadFrame(slice, allowPipeStream = true)) {
+          if (!pipeStreaming) break
         }
       }
     } catch (e: Exception) {
       Log.w(TAG, "Local VAD error", e)
     } finally {
       vadRunning = false
+      closePipeResources()
       runCatching { record?.stop() }
       runCatching { record?.release() }
     }
   }
 
   /** Returns true once sustained speech onset is detected. */
-  private fun processVadFrame(samples: ShortArray): Boolean {
+  private fun processVadFrame(samples: ShortArray, allowPipeStream: Boolean = false): Boolean {
+    recordPreRoll(samples)
+
     var sum = 0.0
     for (s in samples) {
       val v = s.toDouble()
@@ -364,11 +434,21 @@ class IrisAudioController(
     val level = (rms / 6000.0).toFloat().coerceIn(0f, 1f)
     _state.update { it.copy(micLevel = level) }
 
-    val threshold = maxOf(MIN_RMS_THRESHOLD, noiseFloor * 2.6)
+    val threshold = maxOf(MIN_RMS_THRESHOLD, noiseFloor * 2.5)
     if (rms > threshold) {
       consecutiveSpeechFrames += 1
       if (consecutiveSpeechFrames >= SPEECH_ONSET_FRAMES) {
         consecutiveSpeechFrames = 0
+        val canUsePipe =
+            allowPipeStream &&
+                !pipeDisabledForSession &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (canUsePipe) {
+          val startedPipe = startRecognizerWithPreRollPipe()
+          if (startedPipe) {
+            return true
+          }
+        }
         vadRunning = false
         mainHandler.post {
           _state.update { it.copy(isVadArmed = false, micLevel = 0f) }
@@ -387,6 +467,41 @@ class IrisAudioController(
     return false
   }
 
+  private fun startRecognizerWithPreRollPipe(): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    return runCatching {
+          val pipe = ParcelFileDescriptor.createPipe()
+          val readFd = pipe[0]
+          val writeStream = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+          activePipeReadFd = readFd
+          activePipeOutputStream = writeStream
+          pipeStreaming = true
+
+          // Drip-feed ~660ms pre-roll (containing "Hey Iris") slightly paced so buffer doesn't overflow.
+          val preRoll = snapshotPreRoll()
+          for (frame in preRoll) {
+            if (!pipeStreaming) break
+            writePcmLittleEndian(writeStream, frame)
+            writeStream.flush()
+            Thread.sleep(10L)
+          }
+
+          mainHandler.post {
+            _state.update { it.copy(isVadArmed = false, micLevel = 0f) }
+            if (!useWakeWordFilter) {
+              playTone(ToneGenerator.TONE_PROP_BEEP)
+            }
+            launchSpeechRecognizer(silenceMillis = 1400L, audioSourceReadFd = readFd)
+          }
+          true
+        }
+        .getOrElse { e ->
+          Log.w(TAG, "Pipe pre-roll setup failed, falling back to direct mic", e)
+          closePipeResources()
+          false
+        }
+  }
+
   private fun beginRecognizerInternal(silenceMillis: Long = 1400L) {
     if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
       _state.update { it.copy(error = "Speech recognition service unavailable on device.") }
@@ -399,37 +514,7 @@ class IrisAudioController(
     val scoNow = routeGlassesScoIfAvailable()
     val needsAudioSettle = hadActiveVad || (!hadScoBefore && scoNow)
 
-    val launch = Runnable {
-      if (speechRecognizer == null) {
-        speechRecognizer =
-            SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-              setRecognitionListener(createListener())
-            }
-      }
-
-      val intent =
-          Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMillis)
-          }
-
-      runCatching {
-            speechRecognizer?.startListening(intent)
-            _state.update { it.copy(isListening = true, error = null) }
-          }
-          .onFailure { e ->
-            Log.e(TAG, "SpeechRecognizer start failed", e)
-            _state.update {
-              it.copy(
-                  isListening = false,
-                  isFollowUpWindow = false,
-                  error = "Mic start failed: ${e.message}",
-              )
-            }
-          }
-    }
+    val launch = Runnable { launchSpeechRecognizer(silenceMillis, audioSourceReadFd = null) }
 
     if (needsAudioSettle) {
       // Allow AudioRecord release / BT SCO routing to settle so Samsung SpeechRecognizer avoids ERROR_CLIENT (5).
@@ -437,6 +522,51 @@ class IrisAudioController(
     } else {
       launch.run()
     }
+  }
+
+  private fun launchSpeechRecognizer(silenceMillis: Long, audioSourceReadFd: ParcelFileDescriptor?) {
+    if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+      closePipeResources()
+      _state.update { it.copy(error = "Speech recognition service unavailable on device.") }
+      return
+    }
+
+    if (speechRecognizer == null) {
+      speechRecognizer =
+          SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+            setRecognitionListener(createListener())
+          }
+    }
+
+    val intent =
+        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+          putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+          putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMillis)
+          if (audioSourceReadFd != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, audioSourceReadFd)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+          }
+        }
+
+    runCatching {
+          speechRecognizer?.startListening(intent)
+          _state.update { it.copy(isListening = true, error = null) }
+        }
+        .onFailure { e ->
+          closePipeResources()
+          Log.e(TAG, "SpeechRecognizer start failed", e)
+          _state.update {
+            it.copy(
+                isListening = false,
+                isFollowUpWindow = false,
+                error = "Mic start failed: ${e.message}",
+            )
+          }
+        }
   }
 
   private fun createListener(): RecognitionListener =
@@ -452,10 +582,13 @@ class IrisAudioController(
         override fun onBufferReceived(buffer: ByteArray?) {}
 
         override fun onEndOfSpeech() {
+          closePipeResources()
           _state.update { it.copy(isListening = false) }
         }
 
         override fun onError(error: Int) {
+          val wasPipe = activePipeReadFd != null || pipeStreaming
+          closePipeResources()
           suppressWakeFilterOnce = false
           _state.update {
             it.copy(isListening = false, isFollowUpWindow = false, partialTranscript = "")
@@ -463,6 +596,13 @@ class IrisAudioController(
           val isClientBusyError =
               error == SpeechRecognizer.ERROR_CLIENT ||
                   error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+          if (wasPipe && (isClientBusyError || error == SpeechRecognizer.ERROR_AUDIO)) {
+            pipeDisabledForSession = true
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
+            mainHandler.postDelayed({ beginRecognizerInternal() }, 180L)
+            return
+          }
           if (isClientBusyError) {
             runCatching { speechRecognizer?.destroy() }
             speechRecognizer = null
@@ -489,6 +629,7 @@ class IrisAudioController(
         }
 
         override fun onResults(results: Bundle?) {
+          closePipeResources()
           clientErrorRetries = 0
           val bypassWakeOnce = suppressWakeFilterOnce
           suppressWakeFilterOnce = false
@@ -503,11 +644,26 @@ class IrisAudioController(
                   .orEmpty()
 
           if (text.isNotEmpty()) {
-            val payload = if (bypassWakeOnce) text else extractAfterWakeWordIfNeeded(text)
-            if (payload != null) {
+            if (bypassWakeOnce) {
               playTone(ToneGenerator.TONE_PROP_ACK)
-              onFinalTranscript(payload)
+              onFinalTranscript(text)
               return
+            }
+            when (val match = matchWakeWord(text)) {
+              is WakeMatch.Query -> {
+                playTone(ToneGenerator.TONE_PROP_ACK)
+                onFinalTranscript(match.text)
+                return
+              }
+              WakeMatch.WakeWordOnly -> {
+                // User said just "Hey Iris" and paused — chime and open follow-up command window.
+                suppressWakeFilterOnce = true
+                _state.update { it.copy(isFollowUpWindow = true) }
+                playTone(ToneGenerator.TONE_PROP_BEEP)
+                beginRecognizerInternal(silenceMillis = 1600L)
+                return
+              }
+              WakeMatch.NotFound -> Unit
             }
           }
           if (continuousLoop && !_state.value.isSpeaking) {
@@ -527,13 +683,23 @@ class IrisAudioController(
         override fun onEvent(eventType: Int, params: Bundle?) {}
       }
 
-  private fun extractAfterWakeWordIfNeeded(raw: String): String? {
-    if (!useWakeWordFilter) return raw
+  private fun matchWakeWord(raw: String): WakeMatch {
+    if (!useWakeWordFilter) return WakeMatch.Query(raw)
     val lower = raw.lowercase(Locale.US)
-    val idx = lower.indexOf(wakeWord)
-    if (idx < 0) return null
-    val after = raw.substring(idx + wakeWord.length).trim(' ', ',', '.', ':', ';', '!', '?')
-    return after.ifEmpty { null }
+    val candidates =
+        if (wakeWord == "hey iris") {
+          listOf("hey iris", "hi iris", "ok iris", "a iris", "hey virus", "iris")
+        } else {
+          listOf(wakeWord)
+        }
+    for (candidate in candidates) {
+      val idx = lower.indexOf(candidate)
+      if (idx >= 0) {
+        val after = raw.substring(idx + candidate.length).trim(' ', ',', '.', ':', ';', '!', '?')
+        return if (after.isNotEmpty()) WakeMatch.Query(after) else WakeMatch.WakeWordOnly
+      }
+    }
+    return WakeMatch.NotFound
   }
 
   private fun playTone(tone: Int) {
