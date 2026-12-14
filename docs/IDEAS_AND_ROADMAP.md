@@ -48,8 +48,9 @@
 *Goal: Upgrade voice accuracy and naturalness beyond standard Android STT/TTS.*
 
 - [ ] **M4.1** **Raw Audio Direct-to-Gemini Fallback:** For ambiguous commands or noisy environments (or an optional "High Accuracy" toggle), send short recorded PCM/AAC audio clips straight to Gemini's multimodal audio input—eliminating STT transcription errors on names/accents.
-- [ ] **M4.2** **Gemini Live Bidirectional Streaming Mode:** Add an optional real-time WebSocket mode using **Gemini Live API** (native audio + ~1fps video frames) for ultra-low-latency live visual guidance (e.g., cooking, troubleshooting hardware, walking navigation).
+- [ ] **M4.2** **Gemini Live Bidirectional Streaming & Continuous Video Mode:** Add a real-time WebSocket mode using **Gemini Live API** (native audio + continuous ~1fps live video frames from glasses) so Iris sees continuously in real time rather than only single snapshots (e.g., cooking, troubleshooting hardware, walking navigation).
 - [ ] **M4.3** **Pluggable Cloud TTS:** Optional toggle in bridge/app for streaming ElevenLabs / Google Cloud TTS / Gemini audio replies instead of Android TTS.
+- [ ] **M4.4** **Conversational Persona, Phrasing & Expressive Voice:** Customize how Iris talks to you—tone, phrasing style, warmth, pacing, and emotional expression across both LLM response styling and expressive TTS / Gemini native audio delivery.
 
 ---
 

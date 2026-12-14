@@ -87,6 +87,7 @@ class IrisAudioController(
   private var vadThread: Thread? = null
   private var noiseFloor = 220.0
   private var consecutiveSpeechFrames = 0
+  private var clientErrorRetries = 0
 
   init {
     initTts()
@@ -392,39 +393,57 @@ class IrisAudioController(
       return
     }
 
+    val hadActiveVad = vadRunning || vadThread != null
+    val hadScoBefore = _state.value.bluetoothScoConnected
     disarmVadMonitor()
-    routeGlassesScoIfAvailable()
+    val scoNow = routeGlassesScoIfAvailable()
+    val needsAudioSettle = hadActiveVad || (!hadScoBefore && scoNow)
 
-    if (speechRecognizer == null) {
-      speechRecognizer =
-          SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-            setRecognitionListener(createListener())
+    val launch = Runnable {
+      if (speechRecognizer == null) {
+        speechRecognizer =
+            SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+              setRecognitionListener(createListener())
+            }
+      }
+
+      val intent =
+          Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMillis)
+          }
+
+      runCatching {
+            speechRecognizer?.startListening(intent)
+            _state.update { it.copy(isListening = true, error = null) }
+          }
+          .onFailure { e ->
+            Log.e(TAG, "SpeechRecognizer start failed", e)
+            _state.update {
+              it.copy(
+                  isListening = false,
+                  isFollowUpWindow = false,
+                  error = "Mic start failed: ${e.message}",
+              )
+            }
           }
     }
 
-    val intent =
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-          putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-          putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-          putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-          putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, silenceMillis)
-        }
-
-    runCatching {
-          speechRecognizer?.startListening(intent)
-          _state.update { it.copy(isListening = true, error = null) }
-        }
-        .onFailure { e ->
-          Log.e(TAG, "SpeechRecognizer start failed", e)
-          _state.update {
-            it.copy(isListening = false, isFollowUpWindow = false, error = "Mic start failed: ${e.message}")
-          }
-        }
+    if (needsAudioSettle) {
+      // Allow AudioRecord release / BT SCO routing to settle so Samsung SpeechRecognizer avoids ERROR_CLIENT (5).
+      mainHandler.postDelayed(launch, 140L)
+    } else {
+      launch.run()
+    }
   }
 
   private fun createListener(): RecognitionListener =
       object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onReadyForSpeech(params: Bundle?) {
+          clientErrorRetries = 0
+        }
 
         override fun onBeginningOfSpeech() {}
 
@@ -441,17 +460,36 @@ class IrisAudioController(
           _state.update {
             it.copy(isListening = false, isFollowUpWindow = false, partialTranscript = "")
           }
+          val isClientBusyError =
+              error == SpeechRecognizer.ERROR_CLIENT ||
+                  error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+          if (isClientBusyError) {
+            runCatching { speechRecognizer?.destroy() }
+            speechRecognizer = null
+            if (!continuousLoop && clientErrorRetries < 1 && !_state.value.isSpeaking) {
+              clientErrorRetries += 1
+              mainHandler.postDelayed({ beginRecognizerInternal() }, 220L)
+              return
+            }
+          }
+
           val recoverable =
               error == SpeechRecognizer.ERROR_NO_MATCH ||
-                  error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                  error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                  isClientBusyError
           if (continuousLoop && recoverable && !_state.value.isSpeaking) {
-            mainHandler.postDelayed({ armVadMonitor() }, 300L)
+            mainHandler.postDelayed({ armVadMonitor() }, if (isClientBusyError) 450L else 300L)
           } else if (!recoverable) {
             _state.update { it.copy(error = "Speech error code: $error") }
+          } else if (isClientBusyError) {
+            _state.update {
+              it.copy(error = "Voice recognizer busy (code $error) — tap Talk again.")
+            }
           }
         }
 
         override fun onResults(results: Bundle?) {
+          clientErrorRetries = 0
           val bypassWakeOnce = suppressWakeFilterOnce
           suppressWakeFilterOnce = false
           _state.update {

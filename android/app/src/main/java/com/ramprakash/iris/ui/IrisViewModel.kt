@@ -78,7 +78,12 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
     private val QUICK_CAPTURE_PREFIXES =
         listOf(
             "save this",
+            "save photo",
+            "save note",
             "capture this",
+            "capture photo",
+            "test capture",
+            "quick note",
             "remember this",
             "note to self",
             "take a note",
@@ -292,10 +297,15 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
 
   private fun handleUserTranscript(transcript: String) {
     val quickCapture = isQuickCapture(transcript)
+    val lower = transcript.lowercase(Locale.US)
     val wantsVision =
         forceVisionNextUtterance ||
             shouldAttachVision(transcript) ||
-            (quickCapture && transcript.lowercase(Locale.US).contains("this"))
+            (quickCapture &&
+                (lower.contains("this") ||
+                    lower.contains("photo") ||
+                    lower.contains("capture") ||
+                    lower.contains("picture")))
     forceVisionNextUtterance = false
 
     viewModelScope.launch {

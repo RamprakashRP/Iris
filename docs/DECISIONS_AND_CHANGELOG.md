@@ -4,6 +4,28 @@
 
 ---
 
+## Log Entry #14 — Fix Speech Error 5 (`ERROR_CLIENT`), Expand Capture Triggers & Log Persona Idea (M4.4)
+**Date:** 2026-12-14  
+**Trigger:** Field testing revealed `Speech error code: 5` (`ERROR_CLIENT`), `"Test Capture"` hitting Gemini (which told the user to say `"Hey Meta"`), and user feedback requesting live video streaming clarification + expressive AI persona/emotion (`M4.4`).
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Added a 140ms audio HAL settle delay after stopping VAD `AudioRecord` / switching Bluetooth SCO before starting `SpeechRecognizer`.
+  - Automatically destroys and recreates `SpeechRecognizer` on `ERROR_CLIENT (5)` / `ERROR_RECOGNIZER_BUSY (8)`, retrying once in single-shot mode or recovering cleanly in VAD loop.
+- Updated `android/app/src/main/java/com/ramprakash/iris/ui/IrisViewModel.kt` and `bridge-server/server.mjs`:
+  - Expanded quick-capture phrases (`"test capture"`, `"save photo"`, `"save note"`, `"quick note"`, `"capture photo"`) and attached a glasses photo whenever `"capture"`/`"photo"`/`"this"` is spoken.
+  - Updated `SYSTEM_PROMPT` so Gemini knows Iris handles vision snapshots directly and never tells the user to say `"Hey Meta"`.
+- Updated `docs/IDEAS_AND_ROADMAP.md`:
+  - Added **M4.4** (*Conversational Persona, Phrasing & Expressive Voice*) and clarified continuous live video streaming under **M4.2**.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Speech `ERROR_CLIENT (5)` Mitigation** | 140ms AudioRecord/SCO settle + recognizer destroy/retry | Leaving raw `SpeechRecognizer` error unrecovered | Samsung One UI's speech client throws `ERROR_CLIENT (5)` if `SpeechRecognizer.startListening` collides with `AudioRecord.release()` or SCO routing transitions; resetting the client + brief settle eliminates hangs. |
+| **Video Streaming Placement** | Keep Module 1/2 snapshot-on-demand; continuous video in `M4.2` (Gemini Live) | Streaming raw frames to REST `generateContent` | Streaming continuous frames to stateless REST would burn free-tier RPM/tokens in seconds; **M4.2** Gemini Live WebSocket is purpose-built for continuous ~1fps video + audio. |
+
+---
+
 ## Log Entry #13 — Module 2 Complete (Hands-Free UX, Hardware Inputs, Local VAD & Quick Capture)
 **Date:** 2026-12-14  
 **Trigger:** User selected **Module 2** (`M2.1`–`M2.5`) to build hands-free glasses triggers, native PCM audio, follow-up listening, silent local VAD, and quick-capture notes.

@@ -14,7 +14,8 @@ const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.1-f
 const TOKEN = resolveToken();
 
 const SYSTEM_PROMPT =
-  "You are Iris, a concise, helpful voice and vision assistant running on Ray-Ban Meta smart glasses. " +
+  "You are Iris, a concise, helpful voice and vision assistant running on Ray-Ban Meta smart glasses via the Iris Android app. " +
+  "You receive camera snapshots directly from Iris whenever the user asks about what they see—never tell the user to say 'Hey Meta' or use Meta AI. " +
   "Keep spoken answers short (1-3 sentences) unless asked for detail. Avoid markdown formatting, bullet lists, or asterisks.";
 
 const history = [];
@@ -113,7 +114,10 @@ async function saveQuickCapture(msg) {
 
   let rawText = String(msg.text || "").trim();
   rawText = rawText
-    .replace(/^(note to self|take a note|note|save this|capture this|remember this)\s*[:,-]?\s*/i, "")
+    .replace(
+      /^(note to self|take a note|quick note|note|save this|save photo|save note|capture this|capture photo|test capture|remember this)\s*[:,-]?\s*/i,
+      "",
+    )
     .trim();
 
   let imageFileName = null;
