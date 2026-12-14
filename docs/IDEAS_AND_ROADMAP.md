@@ -36,7 +36,7 @@
 *Goal: Minimize Gemini API token usage and cost while keeping responses fast.*
 
 - [ ] **M3.1** **Local Deterministic Fast-Path (Zero Tokens):** Handle device/trivial commands locally on phone or Node bridge (e.g., *"stop"*, *"repeat that"*, *"what time is it"*, *"battery status"*, timer/alarm intents, or direct Home Assistant Assist commands) without calling Gemini.
-- [ ] **M3.2** **Tiered Model Router:** Classify query complexity and route simple commands/chitchat to `gemini-2.5-flash-lite` (cheapest/fastest) and escalate vision-heavy/complex reasoning to `gemini-2.5-flash` or Pro only when needed.
+- [ ] **M3.2** **Tiered Model Router:** Classify query complexity and route simple commands/chitchat to `gemini-3.5-flash-lite` (cheapest/fastest) and escalate vision-heavy/complex reasoning to `gemini-3.5-flash` / `gemini-3.8-flash` / `gemini-4-hydrogen` only when needed.
 - [ ] **M3.3** **Adaptive Image Resolution & Compression:** Send `768px` @ `70%` JPEG for general scene questions ("what is this?") and only use `1024px–1280px` @ `85%` when text-reading keywords (`"read"`, `"menu"`, `"label"`, `"code"`, `"sign"`) are detected.
 - [ ] **M3.4** **Output Token Budgeting:** Enforce strict `maxOutputTokens` + concise spoken-style prompting so answers stay brief and cheap.
 - [ ] **M3.5** **Context Summarization & Gemini Context Caching:** Compress rolling chat history into a tiny summary instead of sending raw turns, and use Gemini Context Caching for large static personal profiles in Project 2.

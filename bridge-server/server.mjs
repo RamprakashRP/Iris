@@ -9,7 +9,8 @@ loadDotEnv(path.resolve(".env"));
 
 const PORT = Number(process.env.IRIS_PORT || 8765);
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.1-flash-lite";
 const TOKEN = resolveToken();
 
 const SYSTEM_PROMPT =
@@ -108,28 +109,57 @@ async function askGemini(text, imageBase64, mimeType) {
     { role: "user", parts: userParts },
   ];
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    GEMINI_MODEL,
-  )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+  const modelsToTry = [GEMINI_MODEL];
+  if (GEMINI_FALLBACK_MODEL && GEMINI_FALLBACK_MODEL !== GEMINI_MODEL) {
+    modelsToTry.push(GEMINI_FALLBACK_MODEL);
+  }
 
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
-      contents,
-    }),
-  });
+  let data = null;
+  let lastError = null;
+  for (const model of modelsToTry) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model,
+    )}:generateContent`;
 
-  if (!res.ok) {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY,
+      },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents,
+        generationConfig: {
+          maxOutputTokens: 256,
+        },
+      }),
+    });
+
+    if (res.ok) {
+      data = await res.json();
+      break;
+    }
+
     const body = await res.text();
+    if (res.status === 429) {
+      lastError = new Error("Gemini rate limit reached on free tier. Wait a few seconds and try again.");
+      continue;
+    }
+    if (res.status === 503) {
+      lastError = new Error("Gemini model temporarily busy. Please try again.");
+      continue;
+    }
     throw new Error(`Gemini HTTP ${res.status}: ${body.slice(0, 220)}`);
   }
 
-  const data = await res.json();
+  if (!data) {
+    throw lastError || new Error("Gemini request failed.");
+  }
   const replyText =
     data?.candidates?.[0]?.content?.parts
-      ?.map((p) => p.text || "")
+      ?.filter((p) => !p.thought && typeof p.text === "string")
+      .map((p) => p.text)
       .join(" ")
       .trim() || "I didn't catch a response.";
 

@@ -4,6 +4,28 @@
 
 ---
 
+## Log Entry #5 — Live Gemini API Key Verification & Model Upgrade (`gemini-3.5-flash-lite`)
+**Date:** 2026-12-14  
+**Trigger:** User provided Gemini API key (`AQ.*` format); live verification showed `gemini-2.5-flash` returned HTTP 404 for new keys with Google recommending `gemini-3.5-flash-lite`.
+
+### Changes Made
+- Created local `bridge-server/.env` (git-ignored, verified via `git check-ignore`).
+- Updated `bridge-server/server.mjs` and `bridge-server/.env.example`:
+  - Switched default `GEMINI_MODEL` from `gemini-2.5-flash` to `gemini-3.5-flash-lite`.
+  - Moved API key from URL query string (`?key=...`) to the `x-goog-api-key` HTTP header.
+  - Filtered out `thought` response parts (`!p.thought`) so internal reasoning tokens are never spoken aloud.
+  - Added `generationConfig.maxOutputTokens: 256` to bound spoken reply latency and token cost.
+  - Added automatic fallback to `GEMINI_FALLBACK_MODEL` (`gemini-3.1-flash-lite`) on HTTP 429/503 with clean human-readable error formatting.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Default Gemini Model** | `gemini-3.5-flash-lite` | `gemini-2.5-flash` (404 for new keys) / `gemini-3.5-flash` / `gemini-4-hydrogen` | `gemini-2.5-flash` is unavailable to new API keys; `gemini-3.5-flash-lite` returned `200 OK` in live testing and minimizes inference cost and latency for voice queries. |
+| **API Key Transport** | `x-goog-api-key` header | `?key=` URL query parameter | Prevents the API key from appearing in URL logs while cleanly supporting `AQ.*` auth keys on `generativelanguage.googleapis.com`. |
+| **Output Token Cap** | `maxOutputTokens: 256` | Unbounded output | Keeps glasses TTS replies crisp and cuts output token spend early. |
+
+---
+
 ## Log Entry #4 — Governance, `.agents` Rules, Premium Repo Docs & Cost Strategy
 **Date:** 2026-12-14  
 **Trigger:** User requested persistent decision logging, modular idea tracking, `.agents` rules/skills, GitHub repo setup (`RamprakashRP/Iris`), and Gemini API cost optimization.
