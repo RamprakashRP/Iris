@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "wearables-dat": {
+      "url": "https://mcp.developer.meta.com/wearables"
+    }
+  }
+}

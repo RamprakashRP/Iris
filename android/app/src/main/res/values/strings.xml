@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Iris</string>
+    <string name="notification_channel_name">Iris Glasses Bridge</string>
+    <string name="notification_channel_description">Keeps Ray-Ban Meta glasses and voice assistant active in the background.</string>
+</resources>

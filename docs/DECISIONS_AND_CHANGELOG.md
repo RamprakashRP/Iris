@@ -1,0 +1,79 @@
+# Iris — Decisions & Change Log
+
+> Living engineering log tracking every prompt milestone, technical change, and the **rationale ("why")** behind every model, SDK, and architectural decision.
+
+---
+
+## Log Entry #4 — Governance, `.agents` Rules, Premium Repo Docs & Cost Strategy
+**Date:** 2026-12-14  
+**Trigger:** User requested persistent decision logging, modular idea tracking, `.agents` rules/skills, GitHub repo setup (`RamprakashRP/Iris`), and Gemini API cost optimization.
+
+### Changes Made
+- Created `docs/DECISIONS_AND_CHANGELOG.md` (this file) to record every prompt update and architectural decision.
+- Created `docs/IDEAS_AND_ROADMAP.md` to capture all feature ideas grouped into discrete modules (`Module 1`–`Module 6`).
+- Created workspace customization structure:
+  - `AGENTS.md` (always-on root workspace governance)
+  - `.agents/rules/` (`workflow-governance.md`, `documentation-standards.md`, `android-dat-standards.md`)
+  - `.agents/skills/` (`build-and-deploy-iris/SKILL.md`, `log-decision-or-idea/SKILL.md`)
+  - `.agents/mcp_config.json` (Meta Wearables DAT public docs MCP reference)
+- Added premium repository files: `.gitattributes`, `LICENSE` (MIT), `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, and upgraded `README.md`.
+- Initialized Git repository and connected `origin` to `https://github.com/RamprakashRP/Iris.git`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Agent Governance** | `.agents/` rules + skills + root `AGENTS.md` | Single monolithic prompt file | Antigravity discovers `AGENTS.md` + `.agents/rules/` automatically while keeping skills (`SKILL.md`) progressively disclosed on demand to save context tokens. |
+| **Execution Cadence** | Module-by-module gated workflow | Implementing all backlog ideas at once | Prevents scope creep, keeps each APK/server increment testable on real hardware, and gives the user explicit control over priorities. |
+| **Gemini API Key Strategy** | Google AI Studio API Key (Free Tier initially) | Using consumer Gemini app quota (not possible) / immediate paid billing | Consumer Google One AI subscriptions and Google AI Studio API keys have separate quotas. Starting on the Free Tier + designing **Module 3 (Inference Cost Reduction)** keeps costs minimal from day one. |
+
+---
+
+## Log Entry #3 — Project 1 ("Iris") Scaffold & Verification on Windows
+**Date:** 2026-12-14  
+**Trigger:** User confirmed Meta Developer verification, selected project name **Iris**, confirmed Samsung S26 Ultra + Gemini focus, and approved installing CLI build tools.
+
+### Changes Made
+- Installed Windows build toolchain: **Microsoft OpenJDK 17**, **Android Platform-Tools (`adb`)**, **Google Android CLI (`android`)**, Android SDK platforms `35` & `36`, and build-tools `35.0.1` / `36.1.0`.
+- Scaffolded `android/` (`com.ramprakash.iris`):
+  - `WearablesManager.kt` — Meta DAT `1.1.1` session/camera lifecycle, `MockDeviceKit` support, EXIF orientation fix, JPEG compression, and 20-second idle camera shutdown.
+  - `IrisAudioController.kt` — Bluetooth SCO/HFP routing, `SpeechRecognizer` (Push-to-Talk, Wake Word `"Hey Iris"`, Always Listen), chimes, and `TextToSpeech` with interrupt.
+  - `IrisForegroundService.kt` — `connectedDevice|microphone` foreground service with partial wake lock for Samsung One UI pocket mode.
+  - `IrisBridgeClient.kt` — OkHttp WebSocket client with Home LAN + Away Tailscale host fallback and auto-reconnect.
+  - `IrisViewModel.kt`, `IrisScreen.kt`, `MainActivity.kt` — Jetpack Compose Material 3 dark UI + runtime/wearable permission handling.
+- Scaffolded `bridge-server/`:
+  - Node.js WebSocket + HTTP `/health` server (`server.mjs`) calling Gemini (`gemini-2.5-flash` by default) with inline JPEG support and auto-generated bearer token (`.bridge-token`).
+- Verified `node --check bridge-server/server.mjs` (exit `0`) and `./gradlew.bat assembleDebug --no-daemon` (`BUILD SUCCESSFUL`, producing `app-debug.apk`).
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Android Build Environment** | JDK 17 + Google Android CLI + Gradle CLI | Full Android Studio IDE | Saves multi-GB IDE overhead; lets the AI agent edit Kotlin, compile APKs, and push via `adb` directly from PowerShell. |
+| **Meta DAT SDK Version** | `com.meta.wearable:mwdat-*` `1.1.1` via Maven Central | Pre-1.0 SDK / GitHub Packages | Current official Meta release; Maven Central distribution requires no GitHub PAT. |
+| **Camera Stream Mode** | `compressVideo = true`, on-demand `capturePhoto()` + 20s idle sleep | Raw stream (`compressVideo = false`) or always-on streaming | Meta's DAT SDK pauses raw streams when the app leaves the foreground, whereas compressed streams stay alive with the phone locked; auto-sleep after 20s preserves Ray-Ban Gen 2 battery. |
+| **Voice Input / Output (v1)** | Android `SpeechRecognizer` + Android `TextToSpeech` | Cloud STT (Whisper/Deepgram) + Cloud TTS (ElevenLabs) | Zero API cost, instant local latency, works immediately; LLM (Gemini) tolerates minor STT errors while architecture keeps cloud audio / Gemini Live swappable later. |
+| **Test Backend** | Lightweight Node.js + Gemini REST test bridge (`bridge-server/`) | Porting `visionclaude`'s Mac-only Bun/Claude Code channel | Node.js was already installed on Windows; keeps Project 1 decoupled so `ws://<host>:8765/ws` can point straight to Project 2 later. |
+| **Initial Gemini Model** | `gemini-2.5-flash` | Pro / reasoning models | Lowest latency and free-tier friendly for conversational voice + single-frame vision queries. |
+
+---
+
+## Log Entry #2 — Platform Pivot to Windows + Samsung (Android)
+**Date:** 2026-12-14  
+**Trigger:** User clarified they use Windows + Samsung (no Mac/iPhone).
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Mobile Platform** | Native Kotlin Android App (`meta-wearables-dat-android`) | `nathanbolda/visionclaude-glasses` or `mrdulasolutions/visionclaude` (`ios/`) | Both `visionclaude` repos have iOS/Xcode-only mobile apps. Native Android avoids Mac/Xcode dependency and eliminates Apple's 7-day free-account app expiration. |
+| **Reference Reuse** | Use `meta-wearables-dat-android` (`CameraAccess`, `BirdSpotter`) + Gateway protocol concepts only | Forking `mrdulasolutions/visionclaude` directly | `mrdulasolutions/visionclaude` targets pre-1.0 iOS SDK and had known server security issues; building clean Kotlin + Node.js is safer and tailored to Samsung One UI. |
+
+---
+
+## Log Entry #1 — Two-Project Architecture Split
+**Date:** 2026-12-14  
+**Trigger:** User wanted a full Personal AI Assistant that knows everything about them and executes tasks, connected to Ray-Ban Meta Gen 2 glasses.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **System Architecture** | **2 Separate Projects:** Project 1 (**Iris** — Hardware I/O Bridge) + Project 2 (**Personal AI Agent** — Brain, Memory & Tools) | Monolithic glasses+agent repo | Decouples wearable sensors/Bluetooth from long-term memory, tools, and security gates. Allows Project 2 to serve PC, phone chat, Telegram, and scheduled automations—not just glasses—and keeps hardware/LLM layers swappable. |
+| **Meta Developer Verification** | Verified Developer Center org + linked Meta AI account | Unverified `MetaAppID = 0` Developer Mode | Starting December 9, 2026, Meta requires verified developer accounts and linked member accounts before Developer Mode unlocks in the Meta AI app. |

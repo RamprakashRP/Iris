@@ -1,0 +1,431 @@
+package com.ramprakash.iris.wearables
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.util.Log
+import androidx.exifinterface.media.ExifInterface
+import com.meta.wearable.dat.camera.Camera
+import com.meta.wearable.dat.camera.Stream
+import com.meta.wearable.dat.camera.addCamera
+import com.meta.wearable.dat.camera.types.PhotoData
+import com.meta.wearable.dat.camera.types.StreamConfiguration
+import com.meta.wearable.dat.camera.types.StreamState
+import com.meta.wearable.dat.camera.types.VideoQuality
+import com.meta.wearable.dat.core.Wearables
+import com.meta.wearable.dat.core.selectors.AutoDeviceSelector
+import com.meta.wearable.dat.core.session.DeviceSession
+import com.meta.wearable.dat.core.session.DeviceSessionState
+import com.meta.wearable.dat.core.types.DeviceCompatibility
+import com.meta.wearable.dat.core.types.DeviceIdentifier
+import com.meta.wearable.dat.core.types.Permission
+import com.meta.wearable.dat.core.types.PermissionStatus
+import com.meta.wearable.dat.core.types.RegistrationState
+import com.meta.wearable.dat.mockdevice.MockDeviceKit
+import com.meta.wearable.dat.mockdevice.api.GlassesModel
+import com.meta.wearable.dat.mockdevice.api.MockGlasses
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+data class GlassesStatus(
+    val sdkInitialized: Boolean = false,
+    val registrationState: RegistrationState = RegistrationState.UNAVAILABLE,
+    val devices: List<DeviceIdentifier> = emptyList(),
+    val hasActiveDevice: Boolean = false,
+    val sessionState: DeviceSessionState = DeviceSessionState.STOPPED,
+    val streamState: StreamState = StreamState.STOPPED,
+    val isFirmwareUpdateRequired: Boolean = false,
+    val mockEnabled: Boolean = false,
+    val lastCapturedPhoto: Bitmap? = null,
+    val lastError: String? = null,
+) {
+  val isRegistered: Boolean
+    get() =
+        registrationState == RegistrationState.REGISTERED ||
+            registrationState == RegistrationState.UNREGISTERING
+}
+
+/**
+ * Manages Meta Wearables DAT SDK lifecycle, registration, device session, on-demand camera
+ * capture (auto-sleeping after idle to preserve glasses battery), and optional MockDeviceKit mode.
+ */
+class WearablesManager(
+    private val appContext: Context,
+    private val scope: CoroutineScope,
+) {
+  companion object {
+    private const val TAG = "WearablesManager"
+    private const val SESSION_WAIT_MS = 10_000L
+    private const val STREAM_WAIT_MS = 10_000L
+    private const val CAMERA_IDLE_TIMEOUT_MS = 20_000L
+    private const val MAX_IMAGE_DIM = 1024
+    private const val JPEG_QUALITY = 82
+  }
+
+  private val _status = MutableStateFlow(GlassesStatus())
+  val status: StateFlow<GlassesStatus> = _status.asStateFlow()
+
+  private val deviceSelector = AutoDeviceSelector()
+  private val cameraMutex = Mutex()
+  private val deviceMonitoringJobs = mutableMapOf<DeviceIdentifier, Job>()
+
+  private var initialized = false
+  private var session: DeviceSession? = null
+  private var camera: Camera? = null
+  private var stream: Stream? = null
+  private var idleShutdownJob: Job? = null
+  private var mockGlasses: MockGlasses? = null
+
+  fun ensureInitialized() {
+    if (initialized) return
+    Wearables.initialize(appContext)
+        .onSuccess {
+          initialized = true
+          _status.update { it.copy(sdkInitialized = true, lastError = null) }
+          startMonitoring()
+        }
+        .onFailure { error, _ ->
+          _status.update { it.copy(lastError = "DAT init failed: ${error.description}") }
+        }
+  }
+
+  private fun startMonitoring() {
+    scope.launch {
+      deviceSelector.activeDeviceFlow().collect { device ->
+        _status.update { it.copy(hasActiveDevice = device != null) }
+      }
+    }
+    scope.launch {
+      Wearables.registrationState.collect { reg ->
+        _status.update { it.copy(registrationState = reg) }
+        if (reg != RegistrationState.REGISTERED) {
+          stopCameraAndSession()
+        }
+      }
+    }
+    scope.launch {
+      Wearables.devices.collect { deviceSet ->
+        _status.update { it.copy(devices = deviceSet.toList()) }
+        monitorDeviceCompatibility(deviceSet)
+      }
+    }
+  }
+
+  private fun monitorDeviceCompatibility(devices: Set<DeviceIdentifier>) {
+    (deviceMonitoringJobs.keys - devices).forEach { id ->
+      deviceMonitoringJobs.remove(id)?.cancel()
+    }
+    (devices - deviceMonitoringJobs.keys).forEach { id ->
+      deviceMonitoringJobs[id] =
+          scope.launch {
+            Wearables.devicesMetadata[id]?.collect { meta ->
+              val needsUpdate = meta.compatibility == DeviceCompatibility.DEVICE_UPDATE_REQUIRED
+              _status.update {
+                it.copy(
+                    isFirmwareUpdateRequired = needsUpdate,
+                    lastError =
+                        if (needsUpdate) "Glasses firmware update required in Meta AI app."
+                        else it.lastError,
+                )
+              }
+            }
+          }
+    }
+  }
+
+  fun startRegistration(activity: Activity) {
+    ensureInitialized()
+    Wearables.startRegistration(activity)
+  }
+
+  fun startUnregistration(activity: Activity) {
+    Wearables.startUnregistration(activity)
+  }
+
+  fun toggleMockGlasses(enable: Boolean) {
+    ensureInitialized()
+    scope.launch {
+      val kit = MockDeviceKit.getInstance(appContext)
+      if (enable) {
+        kit.enable()
+        kit.pairGlasses(GlassesModel.RAYBAN_META)
+            .onSuccess { glasses ->
+              mockGlasses = glasses
+              glasses.powerOn()
+              glasses.unfold()
+              glasses.don()
+              _status.update { it.copy(mockEnabled = true, lastError = null) }
+            }
+            .onFailure { error, _ ->
+              _status.update { it.copy(lastError = "Mock glasses failed: ${error.description}") }
+            }
+      } else {
+        mockGlasses?.let { runCatching { kit.unpairDevice(it) } }
+        mockGlasses = null
+        kit.disable()
+        _status.update { it.copy(mockEnabled = false) }
+      }
+    }
+  }
+
+  /**
+   * Captures a JPEG photo from the glasses on demand. Ensures an active session & camera stream
+   * exist, grabs a frame/photo, and schedules auto-shutdown after 20s idle to conserve battery.
+   */
+  suspend fun captureSnapshotJpeg(
+      requestCameraPermission: suspend () -> PermissionStatus,
+  ): ByteArray? =
+      cameraMutex.withLock {
+        ensureInitialized()
+        if (!_status.value.isRegistered && !_status.value.mockEnabled) {
+          _status.update { it.copy(lastError = "Glasses not registered yet via Meta AI.") }
+          return@withLock null
+        }
+        if (!_status.value.hasActiveDevice) {
+          _status.update { it.copy(lastError = "No active glasses found. Unfold & wear glasses.") }
+          return@withLock null
+        }
+
+        var camStatus: PermissionStatus? = null
+        Wearables.checkPermissionStatus(Permission.CAMERA)
+            .onSuccess { camStatus = it }
+            .onFailure { err, _ ->
+              _status.update {
+                it.copy(lastError = "Camera permission check failed: ${err.description}")
+              }
+            }
+        if (camStatus == null) return@withLock null
+        if (camStatus != PermissionStatus.Granted) {
+          val granted = requestCameraPermission()
+          if (granted != PermissionStatus.Granted) {
+            _status.update { it.copy(lastError = "Glasses camera permission denied in Meta AI.") }
+            return@withLock null
+          }
+        }
+
+        val activeStream = ensureStreaming() ?: return@withLock null
+        scheduleIdleShutdown()
+
+        var capturedBytes: ByteArray? = null
+        activeStream
+            .capturePhoto()
+            .onSuccess { photoData ->
+              val bitmap = withContext(Dispatchers.Default) { decodePhoto(photoData) }
+              if (bitmap != null) {
+                val scaled = withContext(Dispatchers.Default) { scaleDown(bitmap, MAX_IMAGE_DIM) }
+                val jpeg = withContext(Dispatchers.Default) { compressJpeg(scaled, JPEG_QUALITY) }
+                _status.update { it.copy(lastCapturedPhoto = scaled, lastError = null) }
+                capturedBytes = jpeg
+              } else {
+                _status.update { it.copy(lastError = "Failed to decode glasses photo.") }
+              }
+            }
+            .onFailure { error, _ ->
+              _status.update { it.copy(lastError = "Photo capture failed: ${error.description}") }
+            }
+
+        capturedBytes
+      }
+
+  private suspend fun ensureStreaming(): Stream? {
+    val activeSession = ensureSessionStarted() ?: return null
+
+    val currentStream = stream
+    if (currentStream != null && currentStream.state.value == StreamState.STREAMING) {
+      return currentStream
+    }
+
+    stopCameraOnly()
+
+    var addedCamera: Camera? = null
+    activeSession
+        .addCamera(
+            StreamConfiguration(
+                videoQuality = VideoQuality.MEDIUM,
+                frameRate = 15,
+                // Compressed stream stays alive even if phone screen turns off.
+                compressVideo = true,
+            ),
+        )
+        .onSuccess { addedCamera = it }
+        .onFailure { error, _ ->
+          _status.update { it.copy(lastError = "Camera attach failed: ${error.description}") }
+        }
+    val nonNullCamera = addedCamera ?: return null
+
+    camera = nonNullCamera
+    val newStream = nonNullCamera.stream
+    stream = newStream
+
+    scope.launch {
+      newStream.state.collect { s -> _status.update { it.copy(streamState = s) } }
+    }
+    scope.launch {
+      newStream.errorStream.collect { err ->
+        Log.w(TAG, "Stream error: ${err.description}")
+        _status.update { it.copy(lastError = err.description) }
+      }
+    }
+
+    var startFailed = false
+    newStream.start().onFailure { error, _ ->
+      _status.update { it.copy(lastError = "Stream start failed: ${error.description}") }
+      startFailed = true
+    }
+    if (startFailed) {
+      stopCameraOnly()
+      return null
+    }
+
+    val ready =
+        withTimeoutOrNull(STREAM_WAIT_MS) {
+          newStream.state.first { it == StreamState.STREAMING }
+        }
+    if (ready == null) {
+      _status.update { it.copy(lastError = "Timed out waiting for glasses camera stream.") }
+      stopCameraOnly()
+      return null
+    }
+    return newStream
+  }
+
+  private suspend fun ensureSessionStarted(): DeviceSession? {
+    val existing = session
+    if (existing != null && existing.state.value == DeviceSessionState.STARTED) {
+      return existing
+    }
+
+    if (existing != null && existing.state.value != DeviceSessionState.STOPPED) {
+      existing.stop()
+      withTimeoutOrNull(5_000L) { existing.state.first { it == DeviceSessionState.STOPPED } }
+    }
+
+    var createdSession: DeviceSession? = null
+    Wearables.createSession(deviceSelector)
+        .onSuccess { createdSession = it }
+        .onFailure { error, _ ->
+          _status.update { it.copy(lastError = "Session failed: ${error.description}") }
+        }
+    val created = createdSession ?: return null
+
+    session = created
+    scope.launch {
+      created.state.collect { state -> _status.update { it.copy(sessionState = state) } }
+    }
+    scope.launch {
+      created.errors.collect { err ->
+        Log.w(TAG, "Session error: ${err.description}")
+        _status.update { it.copy(lastError = err.description) }
+      }
+    }
+
+    created.start()
+    val started =
+        withTimeoutOrNull(SESSION_WAIT_MS) {
+          created.state.first { it == DeviceSessionState.STARTED }
+        }
+    if (started == null) {
+      _status.update {
+        it.copy(lastError = "Glasses session timed out. Try power-cycling the glasses.")
+      }
+      created.stop()
+      session = null
+      return null
+    }
+    return created
+  }
+
+  private fun scheduleIdleShutdown() {
+    idleShutdownJob?.cancel()
+    idleShutdownJob =
+        scope.launch {
+          delay(CAMERA_IDLE_TIMEOUT_MS)
+          cameraMutex.withLock { stopCameraOnly() }
+        }
+  }
+
+  private fun stopCameraOnly() {
+    runCatching { camera?.close() }
+    camera = null
+    stream = null
+    _status.update { it.copy(streamState = StreamState.STOPPED) }
+  }
+
+  fun stopCameraAndSession() {
+    idleShutdownJob?.cancel()
+    idleShutdownJob = null
+    stopCameraOnly()
+    runCatching { session?.stop() }
+    session = null
+    _status.update { it.copy(sessionState = DeviceSessionState.STOPPED) }
+  }
+
+  private fun decodePhoto(photo: PhotoData): Bitmap? =
+      when (photo) {
+        is PhotoData.Bitmap -> photo.bitmap
+        is PhotoData.HEIC -> decodeWithOrientation(photo.data)
+      }
+
+  private fun decodeWithOrientation(data: ByteBuffer): Bitmap? {
+    val buffer = data.duplicate().apply { rewind() }
+    val bytes = ByteArray(buffer.remaining())
+    buffer.get(bytes)
+    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    val orientation =
+        runCatching {
+              ByteArrayInputStream(bytes).use {
+                ExifInterface(it)
+                    .getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL,
+                    )
+              }
+            }
+            .getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+    val matrix = Matrix()
+    when (orientation) {
+      ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+      ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+      ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+      ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+      ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+      else -> return bitmap
+    }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+      if (it !== bitmap) bitmap.recycle()
+    }
+  }
+
+  private fun scaleDown(bitmap: Bitmap, maxDim: Int): Bitmap {
+    val maxSide = maxOf(bitmap.width, bitmap.height)
+    if (maxSide <= maxDim) return bitmap
+    val ratio = maxDim.toFloat() / maxSide.toFloat()
+    val w = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+    val h = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+    return Bitmap.createScaledBitmap(bitmap, w, h, true)
+  }
+
+  private fun compressJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+    return out.toByteArray()
+  }
+}

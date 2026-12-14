@@ -1,0 +1,111 @@
+<h1 align="center">IRIS</h1>
+
+<p align="center">
+  <b>Hands-free eyes &amp; ears bridge for Ray-Ban Meta Gen 2 on Samsung / Android &amp; Windows</b>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Samsung_Android_%2B_Windows-0EA5E9?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Meta_DAT_SDK-1.1.1-0668E1?style=flat-square" alt="Meta DAT SDK" />
+  <img src="https://img.shields.io/badge/AI_Backend-Gemini_%2F_Project_2-34D399?style=flat-square" alt="AI Backend" />
+  <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="License" />
+</p>
+
+---
+
+**Iris** is **Project 1** of a two-project personal AI system:
+
+1. **Iris (this repository):** The lightweight Android + Windows hardware bridge connecting your **Ray-Ban Meta Gen 2** glasses and **Samsung S26 Ultra** to any AI backend over WebSocket.
+2. **Personal AI Agent (Project 2 — separate repository):** Your long-term personal brain (memory, calendar, email, PC/home automation, safety approval gates) that Iris plugs into.
+
+```text
+Ray-Ban Meta Gen 2 ──Bluetooth──▶ Samsung S26 Ultra (Iris APK) ──Wi-Fi / Tailscale──▶ Windows Gemini Bridge / Project 2
+  (cam + mic + spk)                (DAT SDK + STT/TTS + FGS)                            (LLM + Vision + Tools)
+```
+
+---
+
+## Features (Module 1 MVP)
+
+- **100% Windows + Android Native:** No Mac, no Xcode, no iPhone, and no 7-day Apple sideload expiry.
+- **Meta Wearables DAT SDK `1.1.1`:** Uses Maven Central artifacts (`mwdat-core`, `mwdat-camera`, `mwdat-mockdevice`) with Developer Mode support.
+- **On-Demand Glasses Vision:** Camera stays off until you tap **Talk + See** or say vision words (*"this"*, *"look"*, *"read"*, *"what am I looking at"*), fixes EXIF orientation, compresses JPEG frames, and auto-sleeps after 20s idle to protect glasses battery.
+- **Samsung Pocket Mode:** `IrisForegroundService` (`connectedDevice|microphone`) keeps the mic and WebSocket bridge alive when your phone is locked in your pocket.
+- **Zero-Cost Default Voice Loop:** Android `SpeechRecognizer` (`Tap to Talk`, `Wake Word "Hey Iris"`, `Always Listen`) + Android `TextToSpeech` with tap-to-interrupt.
+- **Home + Away Connectivity:** Alternates automatically between your Windows LAN IP and optional Tailscale host.
+- **Mock Glasses Mode:** Built-in `MockDeviceKit` toggle to test the app before pairing physical glasses.
+
+---
+
+## Prerequisites
+
+| Component | Requirement |
+|---|---|
+| **PC** | Windows 10/11, **OpenJDK 17**, **Android SDK** (`compileSdk 36`, `minSdk 31`), **Node.js 18+** |
+| **Phone** | Android 12+ (tested target: **Samsung Galaxy S26 Ultra**), **Meta AI** app v300+ |
+| **Glasses** | Ray-Ban Meta Gen 2 (firmware V130+) |
+| **Meta Account** | Verified account at [wearables.developer.meta.com](https://wearables.developer.meta.com/) with your Meta AI email linked under **Team → Members** |
+| **AI Key** | A free or paid **Gemini API Key** from [Google AI Studio](https://aistudio.google.com/) |
+
+---
+
+## Quick Start
+
+### 1. Start the Windows Gemini Test Bridge
+
+```powershell
+cd bridge-server
+npm install
+copy .env.example .env   # Paste your GEMINI_API_KEY
+npm start
+```
+
+The server prints your Windows **LAN IP**, **Port (`8765`)**, and auto-generated **Token** (saved in `bridge-server/.bridge-token`).
+
+### 2. Build & Install Iris on Your Samsung S26 Ultra
+
+Enable **USB Debugging** on your S26 Ultra, plug it into your PC via USB, and run:
+
+```powershell
+cd android
+.\gradlew.bat installDebug --no-daemon
+```
+
+### 3. Configure Samsung One UI for Pocket Mode
+
+1. Go to **Settings → Apps → Iris → Battery** and select **Unrestricted** (prevents One UI from sleeping the background service).
+2. In Iris, open **Setup**, enter your Windows **LAN IP**, Port `8765`, and **Token**, then tap **Save & Connect**.
+3. Tap **Connect via Meta AI** (with Developer Mode enabled in Meta AI) and enable **Pocket Mode**.
+
+---
+
+## Repository Structure
+
+```text
+.
+├── .agents/                  # Workspace rules, skills, and Meta DAT docs MCP config
+├── android/                  # Iris Kotlin + Jetpack Compose Android app (Meta DAT 1.1.1)
+├── bridge-server/            # Lightweight Node.js WebSocket + Gemini test bridge
+├── docs/
+│   ├── ARCHITECTURE.md       # System diagram, component map, WebSocket protocol spec
+│   ├── DECISIONS_AND_CHANGELOG.md  # Every update & "why" behind technical/model choices
+│   └── IDEAS_AND_ROADMAP.md  # Module-by-module backlog (Modules 1–6)
+├── AGENTS.md                 # Always-on agent governance rules
+├── CONTRIBUTING.md           # Workflow and verification standards
+└── LICENSE                   # MIT License
+```
+
+---
+
+## Documentation
+
+- [Architecture & WebSocket Spec](docs/ARCHITECTURE.md)
+- [Decisions & Change Log](docs/DECISIONS_AND_CHANGELOG.md)
+- [Ideas & Modular Roadmap](docs/IDEAS_AND_ROADMAP.md)
+- [Contributing Guide](CONTRIBUTING.md)
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).

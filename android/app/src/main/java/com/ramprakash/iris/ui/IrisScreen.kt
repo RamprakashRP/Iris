@@ -1,0 +1,490 @@
+package com.ramprakash.iris.ui
+
+import android.app.Activity
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.ramprakash.iris.audio.ListenMode
+import com.ramprakash.iris.network.ConnectionState
+
+private val IrisDarkColors =
+    darkColorScheme(
+        primary = Color(0xFF38BDF8),
+        onPrimary = Color(0xFF082F49),
+        secondary = Color(0xFF34D399),
+        background = Color(0xFF0D1117),
+        surface = Color(0xFF161B22),
+        onBackground = Color(0xFFE6EDF3),
+        onSurface = Color(0xFFE6EDF3),
+    )
+
+@Composable
+fun IrisAppRoot(
+    viewModel: IrisViewModel,
+    activity: Activity,
+) {
+  val state by viewModel.uiState.collectAsState()
+  var manualPrompt by remember { mutableStateOf("") }
+  var showSettings by remember { mutableStateOf(state.homeHost.isBlank() && state.awayHost.isBlank()) }
+
+  MaterialTheme(colorScheme = IrisDarkColors) {
+    Scaffold(
+        modifier = Modifier.fillMaxSize().background(IrisDarkColors.background),
+        containerColor = IrisDarkColors.background,
+    ) { innerPadding ->
+      LazyColumn(
+          modifier = Modifier.fillMaxSize().padding(innerPadding).statusBarsPadding().padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        item {
+          HeaderStatusCard(
+              state = state,
+              showSettings = showSettings,
+              onToggleSettings = { showSettings = !showSettings },
+          )
+        }
+
+        val err = state.bannerError ?: state.glasses.lastError ?: state.audio.error ?: state.bridge.lastError
+        if (!err.isNullOrBlank()) {
+          item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF3B1219)),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+              Row(
+                  modifier = Modifier.fillMaxWidth().padding(12.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(err, color = Color(0xFFFCA5A5), modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { viewModel.clearError() }) { Text("Dismiss") }
+              }
+            }
+          }
+        }
+
+        item {
+          VoiceActionCard(
+              state = state,
+              onTalk = { viewModel.startTalk(withVision = false) },
+              onTalkSee = { viewModel.startTalk(withVision = true) },
+              onInterrupt = { viewModel.interrupt() },
+              onSelectMode = { viewModel.setListenMode(it) },
+              onTogglePocket = { viewModel.togglePocketService() },
+          )
+        }
+
+        if (showSettings) {
+          item {
+            GlassesCard(
+                state = state,
+                onConnectGlasses = { viewModel.connectGlasses(activity) },
+                onDisconnectGlasses = { viewModel.disconnectGlasses(activity) },
+                onToggleMock = { viewModel.toggleMockGlasses() },
+            )
+          }
+
+          item {
+            ServerSettingsCard(
+                state = state,
+                onSave = { home, away, port, token ->
+                  viewModel.updateServerSettings(home, away, port, token)
+                },
+                onConnect = { viewModel.connectServer() },
+                onDisconnect = { viewModel.disconnectServer() },
+                onWakeWordChange = { viewModel.updateWakeWord(it) },
+            )
+          }
+        }
+
+        val previewBitmap = state.glasses.lastCapturedPhoto
+        if (previewBitmap != null) {
+          item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+                shape = RoundedCornerShape(14.dp),
+            ) {
+              Column(modifier = Modifier.padding(12.dp)) {
+                Text("Last Glasses Snapshot", style = MaterialTheme.typography.labelMedium)
+                Spacer(Modifier.height(8.dp))
+                Image(
+                    bitmap = previewBitmap.asImageBitmap(),
+                    contentDescription = "Glasses snapshot",
+                    modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(10.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+              }
+            }
+          }
+        }
+
+        item {
+          Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            OutlinedTextField(
+                value = manualPrompt,
+                onValueChange = { manualPrompt = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Type a test prompt...") },
+                singleLine = true,
+            )
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = {
+                  viewModel.sendManualPrompt(manualPrompt, withVision = false)
+                  manualPrompt = ""
+                },
+            ) {
+              Icon(Icons.Default.Send, contentDescription = "Send")
+            }
+          }
+        }
+
+        items(state.messages, key = { it.id }) { msg ->
+          MessageBubble(msg)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun HeaderStatusCard(
+    state: IrisUiState,
+    showSettings: Boolean,
+    onToggleSettings: () -> Unit,
+) {
+  Card(
+      colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column {
+          Text("IRIS", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+          Text(
+              "Ray-Ban Meta Gen 2 Bridge",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        OutlinedButton(onClick = onToggleSettings) {
+          Text(if (showSettings) "Hide Setup" else "Setup")
+        }
+      }
+      Spacer(Modifier.height(12.dp))
+      Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        StatusDot(
+            label =
+                when {
+                  state.glasses.mockEnabled -> "Mock Glasses"
+                  state.glasses.hasActiveDevice -> "Glasses Ready"
+                  state.glasses.isRegistered -> "Registered (Idle)"
+                  else -> "Glasses Disconnected"
+                },
+            active = state.glasses.hasActiveDevice || state.glasses.mockEnabled,
+        )
+        StatusDot(
+            label =
+                if (state.bridge.state == ConnectionState.CONNECTED) {
+                  "Server (${state.bridge.activeEndpointLabel})"
+                } else {
+                  state.bridge.state.label
+                },
+            active = state.bridge.state == ConnectionState.CONNECTED,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun StatusDot(label: String, active: Boolean) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(
+        modifier =
+            Modifier.size(10.dp)
+                .clip(CircleShape)
+                .background(if (active) Color(0xFF34D399) else Color(0xFF6B7280)),
+    )
+    Spacer(Modifier.width(6.dp))
+    Text(label, style = MaterialTheme.typography.labelMedium)
+  }
+}
+
+@Composable
+private fun VoiceActionCard(
+    state: IrisUiState,
+    onTalk: () -> Unit,
+    onTalkSee: () -> Unit,
+    onInterrupt: () -> Unit,
+    onSelectMode: (ListenMode) -> Unit,
+    onTogglePocket: () -> Unit,
+) {
+  Card(
+      colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      if (state.audio.partialTranscript.isNotBlank()) {
+        Text(
+            "Hearing: \"${state.audio.partialTranscript}\"",
+            style = MaterialTheme.typography.bodyMedium,
+            color = IrisDarkColors.primary,
+        )
+      } else if (state.isSending) {
+        Text("Thinking...", style = MaterialTheme.typography.bodyMedium, color = IrisDarkColors.secondary)
+      }
+
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+            onClick = onTalk,
+            modifier = Modifier.weight(1f).height(52.dp),
+        ) {
+          Icon(Icons.Default.Mic, contentDescription = null)
+          Spacer(Modifier.width(6.dp))
+          Text(if (state.audio.isListening) "Listening..." else "Talk")
+        }
+
+        Button(
+            onClick = onTalkSee,
+            modifier = Modifier.weight(1f).height(52.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+        ) {
+          Icon(Icons.Default.CameraAlt, contentDescription = null)
+          Spacer(Modifier.width(6.dp))
+          Text("Talk + See")
+        }
+
+        if (state.audio.isSpeaking || state.audio.isListening) {
+          OutlinedButton(
+              onClick = onInterrupt,
+              modifier = Modifier.height(52.dp),
+          ) {
+            Icon(Icons.Default.Stop, contentDescription = "Stop")
+          }
+        }
+      }
+
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ListenMode.entries.forEach { mode ->
+          FilterChip(
+              selected = state.listenMode == mode,
+              onClick = { onSelectMode(mode) },
+              label = { Text(mode.label) },
+          )
+        }
+      }
+
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Pocket Mode (Background Service)", style = MaterialTheme.typography.bodyMedium)
+          Text(
+              "Keeps mic & bridge alive with screen locked",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        Switch(checked = state.pocketServiceEnabled, onCheckedChange = { onTogglePocket() })
+      }
+    }
+  }
+}
+
+@Composable
+private fun GlassesCard(
+    state: IrisUiState,
+    onConnectGlasses: () -> Unit,
+    onDisconnectGlasses: () -> Unit,
+    onToggleMock: () -> Unit,
+) {
+  Card(
+      colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Text("Meta Ray-Ban Glasses", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+      Text(
+          "Registration: ${state.glasses.registrationState} • Devices: ${state.glasses.devices.size}",
+          style = MaterialTheme.typography.bodySmall,
+          color = Color(0xFF9CA3AF),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.glasses.isRegistered) {
+          Button(onClick = onConnectGlasses) { Text("Connect via Meta AI") }
+        } else {
+          OutlinedButton(onClick = onDisconnectGlasses) { Text("Disconnect Glasses") }
+        }
+        OutlinedButton(onClick = onToggleMock) {
+          Text(if (state.glasses.mockEnabled) "Disable Mock" else "Mock Glasses")
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ServerSettingsCard(
+    state: IrisUiState,
+    onSave: (String, String, String, String) -> Unit,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+    onWakeWordChange: (String) -> Unit,
+) {
+  var homeHost by remember(state.homeHost) { mutableStateOf(state.homeHost) }
+  var awayHost by remember(state.awayHost) { mutableStateOf(state.awayHost) }
+  var port by remember(state.port) { mutableStateOf(state.port) }
+  var token by remember(state.token) { mutableStateOf(state.token) }
+  var wakeWord by remember(state.wakeWord) { mutableStateOf(state.wakeWord) }
+
+  Card(
+      colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text("AI Server Bridge", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+      OutlinedTextField(
+          value = homeHost,
+          onValueChange = { homeHost = it },
+          label = { Text("Home PC IP (e.g. 192.168.1.50)") },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+      )
+      OutlinedTextField(
+          value = awayHost,
+          onValueChange = { awayHost = it },
+          label = { Text("Away Tailscale Host (optional)") },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = port,
+            onValueChange = { port = it },
+            label = { Text("Port") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = wakeWord,
+            onValueChange = {
+              wakeWord = it
+              onWakeWordChange(it)
+            },
+            label = { Text("Wake Word") },
+            modifier = Modifier.weight(1.5f),
+            singleLine = true,
+        )
+      }
+      OutlinedTextField(
+          value = token,
+          onValueChange = { token = it },
+          label = { Text("Bridge Token (optional)") },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = {
+              onSave(homeHost, awayHost, port, token)
+              onConnect()
+            },
+        ) {
+          Text("Save & Connect")
+        }
+        if (state.bridge.state != ConnectionState.DISCONNECTED) {
+          OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun MessageBubble(msg: ChatMessage) {
+  Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start,
+  ) {
+    Card(
+        colors =
+            CardDefaults.cardColors(
+                containerColor = if (msg.fromUser) Color(0xFF0C4A6E) else IrisDarkColors.surface,
+            ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(0.88f),
+    ) {
+      Column(modifier = Modifier.padding(12.dp)) {
+        Text(
+            if (msg.fromUser) {
+              if (msg.hadImage) "You (with Glasses Cam)" else "You"
+            } else {
+              "Iris"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF93C5FD),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+      }
+    }
+  }
+}

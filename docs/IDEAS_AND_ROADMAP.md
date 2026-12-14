@@ -1,0 +1,71 @@
+# Iris — Feature Ideas & Modular Roadmap
+
+> **Rule:** Every new feature idea is logged here inside the appropriate module. **Do NOT implement future modules automatically**—the user chooses which module or specific item to build next.
+
+**Status Legend:** `[x]` Done · `[~]` In Progress · `[ ]` Planned / Idea
+
+---
+
+## Module 1 — Core Glasses & Voice Bridge (MVP)
+*Goal: Reliable end-to-end loop between Ray-Ban Meta Gen 2, Samsung S26 Ultra, and Gemini on Windows.*
+
+- [x] **M1.1** Android project scaffold with Meta DAT SDK `1.1.1` (`mwdat-core`, `mwdat-camera`, `mwdat-mockdevice`)
+- [x] **M1.2** Meta AI app registration flow + MockDeviceKit test toggle
+- [x] **M1.3** On-demand camera photo capture with EXIF rotation fix, JPEG scaling, and 20s idle sleep
+- [x] **M1.4** Bluetooth SCO/HFP mic routing + Android `SpeechRecognizer` (`Tap to Talk`, `Wake Word`, `Always Listen`)
+- [x] **M1.5** Android `TextToSpeech` playback + tap-to-stop interrupt + audio chimes
+- [x] **M1.6** Samsung Pocket Mode (`IrisForegroundService` with `connectedDevice|microphone` + wake lock)
+- [x] **M1.7** WebSocket client with Home LAN + Away Tailscale host fallback (`IrisBridgeClient`)
+- [x] **M1.8** Lightweight Windows Node.js Gemini test bridge (`bridge-server/`)
+- [ ] **M1.9** Deploy & verify on physical Samsung S26 Ultra + Ray-Ban Meta Gen 2 hardware (USB `adb install`, Developer Mode pairing, real-world latency check)
+
+---
+
+## Module 2 — Hands-Free Glasses UX & Hardware Inputs
+*Goal: True eyes-free operation without touching the S26 Ultra.*
+
+- [ ] **M2.1** **Glasses Hardware Button Triggers (`mwdat-inputs`):** Single-press capture button to talk, double-press to talk *with* vision snapshot (requires `Inputs` capability approval in Meta Developer Center).
+- [ ] **M2.2** **Glasses Native Audio Stream (`AudioCodec.PCM` via `camera.stream.audioStream`):** Investigate capturing 16kHz PCM directly from `StreamConfiguration` (as in Meta's `BirdSpotter` sample) to avoid Bluetooth SCO/HFP switching hiccups when phone is locked.
+- [ ] **M2.3** **Follow-Up Conversation Window:** If Iris's spoken reply ends with a question (`?`), automatically re-open the mic for ~5 seconds without requiring a wake word or button press.
+- [ ] **M2.4** **Offline Wake-Word Engine:** Replace continuous Android `SpeechRecognizer` loop (which beeps/drains battery and relies on Google speech service) with a lightweight local wake-word engine (e.g., Porcupine / openWakeWord / Silero VAD) so mic audio only streams to STT after `"Hey Iris"` is heard.
+- [ ] **M2.5** **Quick Capture Voice Shortcuts:** Commands like *"Save this"*, *"Note to self: ..."* that snap a photo + transcribe straight into notes.
+
+---
+
+## Module 3 — Inference Cost & Latency Optimization
+*Goal: Minimize Gemini API token usage and cost while keeping responses fast.*
+
+- [ ] **M3.1** **Local Deterministic Fast-Path (Zero Tokens):** Handle device/trivial commands locally on phone or Node bridge (e.g., *"stop"*, *"repeat that"*, *"what time is it"*, *"battery status"*, timer/alarm intents, or direct Home Assistant Assist commands) without calling Gemini.
+- [ ] **M3.2** **Tiered Model Router:** Classify query complexity and route simple commands/chitchat to `gemini-2.5-flash-lite` (cheapest/fastest) and escalate vision-heavy/complex reasoning to `gemini-2.5-flash` or Pro only when needed.
+- [ ] **M3.3** **Adaptive Image Resolution & Compression:** Send `768px` @ `70%` JPEG for general scene questions ("what is this?") and only use `1024px–1280px` @ `85%` when text-reading keywords (`"read"`, `"menu"`, `"label"`, `"code"`, `"sign"`) are detected.
+- [ ] **M3.4** **Output Token Budgeting:** Enforce strict `maxOutputTokens` + concise spoken-style prompting so answers stay brief and cheap.
+- [ ] **M3.5** **Context Summarization & Gemini Context Caching:** Compress rolling chat history into a tiny summary instead of sending raw turns, and use Gemini Context Caching for large static personal profiles in Project 2.
+- [ ] **M3.6** **Usage & Cost Telemetry Dashboard:** Track per-query input/output/image tokens and estimated daily cost on the bridge server.
+
+---
+
+## Module 4 — Audio Quality & Gemini Multimodal Live
+*Goal: Upgrade voice accuracy and naturalness beyond standard Android STT/TTS.*
+
+- [ ] **M4.1** **Raw Audio Direct-to-Gemini Fallback:** For ambiguous commands or noisy environments (or an optional "High Accuracy" toggle), send short recorded PCM/AAC audio clips straight to Gemini's multimodal audio input—eliminating STT transcription errors on names/accents.
+- [ ] **M4.2** **Gemini Live Bidirectional Streaming Mode:** Add an optional real-time WebSocket mode using **Gemini Live API** (native audio + ~1fps video frames) for ultra-low-latency live visual guidance (e.g., cooking, troubleshooting hardware, walking navigation).
+- [ ] **M4.3** **Pluggable Cloud TTS:** Optional toggle in bridge/app for streaming ElevenLabs / Google Cloud TTS / Gemini audio replies instead of Android TTS.
+
+---
+
+## Module 5 — Reliability, Security & Diagnostics
+*Goal: Make Iris rock-solid all day on Samsung S26 Ultra.*
+
+- [ ] **M5.1** **Auto-Reconnect on Network Handoff:** Listen to Android `ConnectivityManager.NetworkCallback` so switching between home Wi-Fi and 5G/Tailscale triggers instant WebSocket re-probe (`home` vs `away`) without waiting for ping timeout.
+- [ ] **M5.2** **TLS (`wss://`) or Tailscale-Only Binding:** Restrict bridge server bind to LAN/Tailscale interfaces and support `wss://` when outside Tailscale.
+- [ ] **M5.3** **On-Device Rolling Diagnostics Log + Export:** Store rotating connection/DAT/audio logs in app files for fast debugging via `adb` or UI viewer.
+- [ ] **M5.4** **Samsung One UI Battery & Permission Health Check:** In-app card detecting if `IGNORE_BATTERY_OPTIMIZATIONS` / Unrestricted battery is set on S26 Ultra with a 1-tap settings shortcut.
+
+---
+
+## Module 6 — Project 2 Integration (Personal AI Agent Bridge)
+*Goal: Connect Iris (Project 1) cleanly to your separate Personal AI Agent (Project 2).*
+
+- [ ] **M6.1** **Unified Agent Protocol v2:** Extend WebSocket schema with `sessionId`, `deviceId: "glasses"`, `approvalRequired`, and streaming text/audio chunks.
+- [ ] **M6.2** **Action Approval Gate on Phone/Glasses:** Sensitive actions requested by voice (sending emails, deleting files, payments, running PC commands) pause and request either a voice confirmation code or a Samsung push-notification tap before Project 2 executes them.
+- [ ] **M6.3** **Home Visual Reference Memory:** Walk around rooms taking reference photos (*"this is my desk lamp"*) so Project 2 resolves *"turn off that lamp"* accurately.

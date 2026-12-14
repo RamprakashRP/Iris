@@ -1,0 +1,31 @@
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.iml
+.idea/
+captures/
+.cxx/
+local.properties
+*.jks
+*.keystore
+
+# Node.js / Bridge Server
+bridge-server/node_modules/
+bridge-server/.env
+bridge-server/.bridge-token
+npm-debug.log*
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*.log
