@@ -17,7 +17,7 @@ A separate repo (`Project 2`) will serve as the Personal AI Agent brain; keep Ir
 5. **Security & Secrets:**
    - Never commit `bridge-server/.env`, `.bridge-token`, `android/local.properties`, or API keys.
 6. **Git Commit & Push Cadence:**
-   - On **every prompt** that modifies tracked files, create a **minor local commit** summarizing what was done.
+   - On **every prompt** that modifies tracked files, create a **minor commit** summarizing what was done and **`git push`** it to `origin`.
    - Whenever an entire **roadmap module** is completed, create a **major commit** including the active **model/SDK specs** (e.g., Gemini model, Meta DAT SDK version, Android target) and **`git push`** it to `origin`.
 
 See `.agents/rules/` for detailed rules and `.agents/skills/` for build/deploy and logging runbooks.

@@ -4,6 +4,25 @@
 
 ---
 
+## Log Entry #9 — Wi-Fi Bridge Verified, Push-Every-Prompt Rule & DAT Re-Init Fix
+**Date:** 2026-12-14  
+**Trigger:** User confirmed `Server (home)` turned green over Wi-Fi after firewall/IP setup, updated Git rule so every prompt's minor commit is also pushed to `origin`, and reported `DAT init failed: Wearables has already initialised` + `Glasses disconnected` on phone.
+
+### Changes Made
+- **Wi-Fi Resolution Documented:** Wi-Fi `Socket closed` occurred because Windows switched to `10.0.0.106` on a `Public` network profile without an inbound TCP `8765` firewall rule; opening TCP `8765` (and using `10.0.0.106`) resolved it and turned `Server (home)` green.
+- Updated `AGENTS.md` and `.agents/rules/workflow-governance.md` so **per-prompt minor commits are pushed to `origin`** as well as per-module major commits.
+- Updated `android/app/src/main/java/com/ramprakash/iris/wearables/WearablesManager.kt`:
+  - Added process-level `sdkInitializedInProcess` flag and `monitoringStarted` guard.
+  - Handled `"already initiali..."` from `Wearables.initialize()` as initialized so `startMonitoring()` always attaches even if `MainActivity`/`IrisViewModel` is recreated.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **DAT Re-Initialization Guard** | Track `sdkInitializedInProcess` + treat `"already initiali"` as initialized | Moving `Wearables.initialize()` into `Application.onCreate()` | `Wearables` is a process-wide singleton while `MainActivity.onStart()` re-triggers permission callbacks on resume/recreation; treating already-initialized as success preserves the Android 12+ permission-first flow without blocking `startMonitoring()`. |
+| **Git Push Cadence** | Push every per-prompt minor commit + major module commits | Local-only minor commits | Keeps remote `RamprakashRP/Iris` continuously backed up and synchronized with every prompt. |
+
+---
+
 ## Log Entry #8 — Filter Link-Local IPs & Label Network Interfaces in Bridge Banner
 **Date:** 2026-12-14  
 **Trigger:** User hit `Socket closed` over Wi-Fi; diagnostics showed Windows Wi-Fi IP changed to `10.0.0.106` on a `Public` network profile without an inbound firewall rule for TCP `8765`, while link-local `169.254.*` interfaces cluttered discovery.

@@ -21,5 +21,5 @@ description: Enforces module-by-module execution, idea logging, and decision-rat
    - Mark items `[~]` while active and `[x]` only after verification passes.
 
 4. **Git Commit & Push Cadence:**
-   - **Per-Prompt Minor Commit:** After every prompt that modifies tracked files, stage clean tracked changes (never secrets) and create a concise minor commit (`chore:` / `feat:` / `fix:` / `docs:`) describing what was done.
+   - **Per-Prompt Minor Commit + Push:** After every prompt that modifies tracked files, stage clean tracked changes (never secrets), create a concise minor commit (`chore:` / `feat:` / `fix:` / `docs:`) describing what was done, and push to `origin main`.
    - **Per-Module Major Commit + Push:** When all items in a module in `docs/IDEAS_AND_ROADMAP.md` are marked `[x]`, create a major milestone commit summarizing the completed module **and the active model/SDK specs** (e.g., primary/fallback Gemini models, Meta DAT SDK version, Android `minSdk`/`targetSdk`), then push to `origin main`.

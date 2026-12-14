@@ -77,6 +77,8 @@ class WearablesManager(
     private const val CAMERA_IDLE_TIMEOUT_MS = 20_000L
     private const val MAX_IMAGE_DIM = 1024
     private const val JPEG_QUALITY = 82
+
+    @Volatile private var sdkInitializedInProcess = false
   }
 
   private val _status = MutableStateFlow(GlassesStatus())
@@ -87,6 +89,7 @@ class WearablesManager(
   private val deviceMonitoringJobs = mutableMapOf<DeviceIdentifier, Job>()
 
   private var initialized = false
+  private var monitoringStarted = false
   private var session: DeviceSession? = null
   private var camera: Camera? = null
   private var stream: Stream? = null
@@ -95,21 +98,38 @@ class WearablesManager(
 
   fun ensureInitialized(): Boolean {
     if (initialized) return true
+    if (sdkInitializedInProcess) {
+      initialized = true
+      _status.update { it.copy(sdkInitialized = true, lastError = null) }
+      startMonitoring()
+      return true
+    }
     var ok = false
     Wearables.initialize(appContext)
         .onSuccess {
+          sdkInitializedInProcess = true
           initialized = true
           ok = true
           _status.update { it.copy(sdkInitialized = true, lastError = null) }
           startMonitoring()
         }
         .onFailure { error, _ ->
-          _status.update { it.copy(lastError = "DAT init failed: ${error.description}") }
+          if (error.description.contains("already initiali", ignoreCase = true)) {
+            sdkInitializedInProcess = true
+            initialized = true
+            ok = true
+            _status.update { it.copy(sdkInitialized = true, lastError = null) }
+            startMonitoring()
+          } else {
+            _status.update { it.copy(lastError = "DAT init failed: ${error.description}") }
+          }
         }
     return ok
   }
 
   private fun startMonitoring() {
+    if (monitoringStarted) return
+    monitoringStarted = true
     scope.launch {
       deviceSelector.activeDeviceFlow().collect { device ->
         _status.update { it.copy(hasActiveDevice = device != null) }
