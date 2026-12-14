@@ -4,6 +4,22 @@
 
 ---
 
+## Log Entry #7 — Fix Startup Crash (`WearablesException` on `AutoDeviceSelector`)
+**Date:** 2026-12-14  
+**Trigger:** App crashed immediately on launch on Samsung S26 Ultra (`com.meta.wearable.dat.core.types.WearablesException` in `WearablesManager.<init>`).
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/wearables/WearablesManager.kt`:
+  - Changed `deviceSelector` from eager `AutoDeviceSelector()` to `by lazy { AutoDeviceSelector() }`.
+  - Updated `ensureInitialized()` to return `Boolean` and guarded all `Wearables` entry points (`startRegistration`, `startUnregistration`, `toggleMockGlasses`, `captureSnapshotJpeg`).
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **DAT Selector Initialization** | `by lazy { AutoDeviceSelector() }` + `ensureInitialized()` guard | Calling `Wearables.initialize()` in `Application.onCreate()` | `AutoDeviceSelector()` internally queries `Wearables.getInstance()`, which throws `WearablesException` if constructed before `Wearables.initialize()`. Keeping initialization after runtime `BLUETOOTH_CONNECT` permission grant while making `deviceSelector` lazy matches Meta's `CameraAccess` sample and prevents Android 12+ permission/startup crashes. |
+
+---
+
 ## Log Entry #6 — Per-Prompt Minor Commits & Per-Module Major Push Rule
 **Date:** 2026-12-14  
 **Trigger:** User connected Samsung S26 Ultra (`R3GL70LYTVM`, currently `unauthorized` awaiting USB debugging prompt approval) and requested an agent governance rule for Git commits and pushes.

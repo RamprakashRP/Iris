@@ -82,7 +82,7 @@ class WearablesManager(
   private val _status = MutableStateFlow(GlassesStatus())
   val status: StateFlow<GlassesStatus> = _status.asStateFlow()
 
-  private val deviceSelector = AutoDeviceSelector()
+  private val deviceSelector by lazy { AutoDeviceSelector() }
   private val cameraMutex = Mutex()
   private val deviceMonitoringJobs = mutableMapOf<DeviceIdentifier, Job>()
 
@@ -93,17 +93,20 @@ class WearablesManager(
   private var idleShutdownJob: Job? = null
   private var mockGlasses: MockGlasses? = null
 
-  fun ensureInitialized() {
-    if (initialized) return
+  fun ensureInitialized(): Boolean {
+    if (initialized) return true
+    var ok = false
     Wearables.initialize(appContext)
         .onSuccess {
           initialized = true
+          ok = true
           _status.update { it.copy(sdkInitialized = true, lastError = null) }
           startMonitoring()
         }
         .onFailure { error, _ ->
           _status.update { it.copy(lastError = "DAT init failed: ${error.description}") }
         }
+    return ok
   }
 
   private fun startMonitoring() {
@@ -151,16 +154,17 @@ class WearablesManager(
   }
 
   fun startRegistration(activity: Activity) {
-    ensureInitialized()
+    if (!ensureInitialized()) return
     Wearables.startRegistration(activity)
   }
 
   fun startUnregistration(activity: Activity) {
+    if (!ensureInitialized()) return
     Wearables.startUnregistration(activity)
   }
 
   fun toggleMockGlasses(enable: Boolean) {
-    ensureInitialized()
+    if (!ensureInitialized()) return
     scope.launch {
       val kit = MockDeviceKit.getInstance(appContext)
       if (enable) {
@@ -193,7 +197,7 @@ class WearablesManager(
       requestCameraPermission: suspend () -> PermissionStatus,
   ): ByteArray? =
       cameraMutex.withLock {
-        ensureInitialized()
+        if (!ensureInitialized()) return@withLock null
         if (!_status.value.isRegistered && !_status.value.mockEnabled) {
           _status.update { it.copy(lastError = "Glasses not registered yet via Meta AI.") }
           return@withLock null
