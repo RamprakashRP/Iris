@@ -131,10 +131,12 @@ class IrisAudioController(
             tts?.setOnUtteranceProgressListener(
                 object : UtteranceProgressListener() {
                   override fun onStart(utteranceId: String?) {
+                    Log.d(TAG, "TTS onStart")
                     _state.update { it.copy(isSpeaking = true) }
                   }
 
                   override fun onDone(utteranceId: String?) {
+                    Log.d(TAG, "TTS onDone")
                     _state.update { it.copy(isSpeaking = false) }
                     mainHandler.post { handleSpeechPlaybackComplete() }
                   }
@@ -142,6 +144,7 @@ class IrisAudioController(
                   @Deprecated("Deprecated in Java")
                   @Suppress("OVERRIDE_DEPRECATION")
                   override fun onError(utteranceId: String?) {
+                    Log.w(TAG, "TTS onError")
                     pendingFollowUp = false
                     _state.update { it.copy(isSpeaking = false) }
                   }
@@ -267,12 +270,21 @@ class IrisAudioController(
     pendingFollowUp = expectFollowUp
     disarmVadMonitor()
     mainHandler.post {
-      // Release HFP SCO briefly so A2DP plays crisp stereo audio through glasses if supported.
-      if (_state.value.bluetoothScoConnected) {
+      val hadSco = _state.value.bluetoothScoConnected
+      if (hadSco) {
+        // Release HFP SCO so A2DP plays crisp stereo audio through glasses speakers.
         clearAudioRoute()
       }
-      val utteranceId = UUID.randomUUID().toString()
-      tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+      val startTts = Runnable {
+        val utteranceId = UUID.randomUUID().toString()
+        val res = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        Log.d(TAG, "speak() len=${text.length} hadSco=$hadSco result=$res")
+      }
+      if (hadSco) {
+        mainHandler.postDelayed(startTts, 260L)
+      } else {
+        startTts.run()
+      }
     }
   }
 

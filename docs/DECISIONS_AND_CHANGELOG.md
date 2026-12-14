@@ -4,6 +4,27 @@
 
 ---
 
+## Log Entry #20 — 16x Latency Fix (`thinkingLevel: "MINIMAL"`) & SCO-to-A2DP TTS Settle Delay
+**Date:** 2026-12-14  
+**Trigger:** User reported all modes showed recognized text with apparent "no output"; live timing benchmark showed `gemini-3.5-flash-lite` spent `10,049 ms` in default thinking mode for `"hi"` (dropping to `599 ms` with `thinkingLevel: "MINIMAL"`), and Bluetooth SCO -> A2DP switching had `0ms` settle delay before `tts.speak()`.
+
+### Changes Made
+- Updated `bridge-server/server.mjs`:
+  - Enabled `thinkingConfig: { thinkingLevel: "MINIMAL" }` for Gemini 3.5+ models (cutting latency from ~10s to ~0.6s).
+  - Added `AbortSignal.timeout(15_000)` and per-request latency logging.
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Added a `260ms` settle delay after releasing Bluetooth SCO before `tts.speak()` so Samsung A2DP doesn't swallow spoken replies, plus TTS lifecycle logs.
+- Updated `android/app/src/main/java/com/ramprakash/iris/ui/IrisViewModel.kt`:
+  - Cleared `isSending` if the WebSocket disconnects mid-request so `"Thinking..."` cannot get stuck.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Gemini 3.5 Thinking Budget** | `thinkingLevel: "MINIMAL"` | Default thinking (`~10s` per query) or `thinkingBudget: 0` (HTTP 400 on 3.5) | `thinkingBudget: 0` returns HTTP 400 on `gemini-3.5-flash-lite`, whereas `thinkingLevel: "MINIMAL"` cut live latency from `10,049 ms` to `599 ms`. |
+| **SCO -> A2DP TTS Delay** | `260ms` post-clear settle before `tts.speak()` | Immediate `tts.speak()` (`0ms`) | Gives Samsung Bluetooth stack time to switch from HFP call audio back to A2DP media before speaking. |
+
+---
+
 ## Log Entry #19 — Fix 3x Pre-Roll Speed & Add `EXTRA_BIASING_STRINGS` for `"Hey Iris"`
 **Date:** 2026-12-14  
 **Trigger:** `adb logcat` showed full sentences completing (`"yes what's 12 * 8"`), because `Thread.sleep(10L)` streamed 30ms pre-roll frames at 3x speed and distorted `"Hey Iris"` into `"yes"`/`"Harris"`.

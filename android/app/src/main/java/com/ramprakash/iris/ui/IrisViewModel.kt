@@ -157,7 +157,14 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
       audio.state.collect { a -> _uiState.update { it.copy(audio = a) } }
     }
     viewModelScope.launch {
-      bridge.status.collect { b -> _uiState.update { it.copy(bridge = b) } }
+      bridge.status.collect { b ->
+        _uiState.update { state ->
+          val clearedSending =
+              if (b.state == ConnectionState.DISCONNECTED && state.isSending) false
+              else state.isSending
+          state.copy(bridge = b, isSending = clearedSending)
+        }
+      }
     }
     viewModelScope.launch {
       bridge.events.collect { event ->

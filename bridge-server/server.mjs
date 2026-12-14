@@ -177,9 +177,15 @@ async function askGemini(text, imageBase64, mimeType) {
   let data = null;
   let lastError = null;
   for (const model of modelsToTry) {
+    const t0 = Date.now();
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
     )}:generateContent`;
+
+    const generationConfig = { maxOutputTokens: 256 };
+    if (model.includes("3.5") || model.includes("3.6") || model.includes("3.8")) {
+      generationConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
+    }
 
     const res = await fetch(endpoint, {
       method: "POST",
@@ -187,17 +193,17 @@ async function askGemini(text, imageBase64, mimeType) {
         "Content-Type": "application/json",
         "x-goog-api-key": GEMINI_API_KEY,
       },
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
         system_instruction: { parts: [{ text: SYSTEM_PROMPT }] },
         contents,
-        generationConfig: {
-          maxOutputTokens: 256,
-        },
+        generationConfig,
       }),
     });
 
     if (res.ok) {
       data = await res.json();
+      console.log(`[Gemini] ${model} responded in ${Date.now() - t0}ms`);
       break;
     }
 
