@@ -507,7 +507,7 @@ class IrisAudioController(
                             writeStream.flush()
                             if (preRollRemaining > 0) {
                               preRollRemaining -= 1
-                              Thread.sleep(10L)
+                              Thread.sleep(26L)
                             }
                           }
                         } catch (_: InterruptedException) {
@@ -575,11 +575,17 @@ class IrisAudioController(
               RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
               maxOf(1600L, silenceMillis - 400L),
           )
-          if (audioSourceReadFd != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, audioSourceReadFd)
-            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
-            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            putStringArrayListExtra(
+                RecognizerIntent.EXTRA_BIASING_STRINGS,
+                arrayListOf("Hey Iris", "Iris", wakeWord),
+            )
+            if (audioSourceReadFd != null) {
+              putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, audioSourceReadFd)
+              putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
+              putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+              putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+            }
           }
         }
 
@@ -737,6 +743,16 @@ class IrisAudioController(
       }
       WakeMatch.NotFound -> {
         Log.d(TAG, "Wake word '$wakeWord' not matched in '$text'")
+        _state.update { it.copy(partialTranscript = "Ignored (say \"$wakeWord\"): $text") }
+        mainHandler.postDelayed(
+            {
+              _state.update { s ->
+                if (s.partialTranscript.startsWith("Ignored (")) s.copy(partialTranscript = "")
+                else s
+              }
+            },
+            1800L,
+        )
         false
       }
     }

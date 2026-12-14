@@ -4,6 +4,24 @@
 
 ---
 
+## Log Entry #19 — Fix 3x Pre-Roll Speed & Add `EXTRA_BIASING_STRINGS` for `"Hey Iris"`
+**Date:** 2026-12-14  
+**Trigger:** `adb logcat` showed full sentences completing (`"yes what's 12 * 8"`), because `Thread.sleep(10L)` streamed 30ms pre-roll frames at 3x speed and distorted `"Hey Iris"` into `"yes"`/`"Harris"`.
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Paced `preRoll` pipe writes at `26ms` per `30ms` frame (~1x real time) instead of `10ms`.
+  - Added `RecognizerIntent.EXTRA_BIASING_STRINGS` (`["Hey Iris", "Iris", wakeWord]`) on Android 13+.
+  - Added a brief 1.8s `"Ignored (say ...): ..."` feedback status when a wake word isn't matched.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Pre-Roll Pacing** | `26ms` per `30ms` frame (~1x real time) | `10ms` (3x fast-forward) | Android's `EXTRA_AUDIO_SOURCE` expects real-time pacing; 3x speed squished `"Hey Iris"` into a 200ms syllable that STT heard as `"yes"`. |
+| **STT Acoustic Biasing** | `EXTRA_BIASING_STRINGS` (`"Hey Iris"`, `"Iris"`) | Accepting `"yes"` (high false-trigger risk) | Directly improves `"Hey Iris"` recognition accuracy on S26 Ultra without false-triggering on normal conversation. |
+
+---
+
 ## Log Entry #18 — Async Pipe Writer & Start-Anchored Wake Aliases (`"Harris"` / `"Iris"`)
 **Date:** 2026-12-14  
 **Trigger:** `adb logcat` revealed two causes of mid-sentence cutoffs and missed wake words: `Thread.sleep` during pre-roll stalled `AudioRecord.read()`, and Google STT transcribed `"Hey Iris"` as `"Harris"` or `"Iris ..."`.
