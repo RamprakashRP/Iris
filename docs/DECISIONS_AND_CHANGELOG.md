@@ -4,6 +4,25 @@
 
 ---
 
+## Log Entry #23 — Module 2 Milestone Verified & Completed (Hands-Free Glasses UX & Hardware Inputs)
+**Date:** 2026-12-15  
+**Trigger:** Field verification on Samsung Galaxy S26 Ultra (`SM_S948W`) + Ray-Ban Meta Gen 2 confirmed all Module 2 capabilities working end-to-end (Stop button fix across all 3 modes, 1-breath & 2-step `"Hey Iris"`, glasses speaker chimes, follow-up window, quick captures, and hardware input triggers).
+
+### Milestone Summary (Module 2 — M2.1 through M2.5)
+- **M2.1:** Meta DAT SDK `1.1.1` hardware button triggers (`mwdat-inputs` single-press talk, double-press talk with vision snapshot).
+- **M2.2:** Glasses native audio stream / telemetry plumbing (`AudioCodec.PCM` / SCO routing).
+- **M2.3:** Auto follow-up conversation window when spoken replies end with `?`.
+- **M2.4:** Reliable epoch- and session-guarded `"Hey Iris"` (1-breath & 2-step) and Hands-Free continuous SpeechRecognizer loops without `ERROR_CLIENT (5)` loops.
+- **M2.5:** Quick capture voice shortcuts (`"Save this"`, `"Note to self: ..."`) saving photos & notes into `bridge-server/captures/`.
+
+### Active Model & SDK Specs
+- **Primary LLM:** `gemini-3.5-flash-lite` (`thinkingConfig.thinkingLevel = "MINIMAL"`, ~0.6s typical latency)
+- **Fallback LLM:** `gemini-3.1-flash-lite`
+- **Meta Wearables DAT SDK:** `1.1.1` (`mwdat-core`, `mwdat-camera`, `mwdat-inputs`, `mwdat-mockdevice`)
+- **Android Target:** `minSdk = 31`, `compileSdk = 36`, `targetSdk = 36`, `versionName = "0.1.0"`
+
+---
+
 ## Log Entry #22 — Stop ERROR_CLIENT Retry Loop, 1-Breath Wake Aliases & Glasses Chimes
 **Date:** 2026-12-15  
 **Trigger:** Field testing found 3 issues: (1) tapping Stop (`interrupt()`) in all 3 modes stopped briefly then restarted listening in an infinite `ERROR_CLIENT (5)` loop, (2) 1-breath `"Hey Iris, what is your name?"` transcribed over BT HFP as `"yeah it is what is your name"` and failed wake matching, and (3) detection chimes were silent inside the Ray-Ban Meta glasses speakers.
