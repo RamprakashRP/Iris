@@ -220,17 +220,22 @@ class IrisRuntime(context: Context) {
           hadActiveGlassesSeen = false
           scheduleStandbySleepCheck("Glasses session inactive while UI closed")
         }
+        val glassesEngaged =
+            g.mockEnabled ||
+                (g.hasActiveDevice &&
+                    (_uiState.value.btAudioConnected ||
+                        g.donState == com.meta.wearable.dat.core.types.DonState.DONNED))
         if (_uiState.value.masterEnabled &&
             !_uiState.value.standbySleeping &&
             _uiState.value.hardwareButtonsEnabled &&
             !buttonSessionArmedOnce &&
-            g.hasActiveDevice &&
+            glassesEngaged &&
             (g.isRegistered || g.mockEnabled)) {
           buttonSessionArmedOnce = true
           IrisDiagnostics.log("DAT", "Arming hardware button inputs on active glasses")
           wearables.startButtonSession()
         }
-        if (!g.hasActiveDevice) {
+        if (!glassesEngaged) {
           buttonSessionArmedOnce = false
         }
       }

@@ -4,6 +4,28 @@
 
 ---
 
+## Log Entry #33 — True 3D Ray-Ban Meta Projection, 360° Hinged Fold, DAT Live Sensor Detection & Session Timeout Fix
+**Date:** 2026-12-16  
+**Trigger:** User requested live auto-detection across In Case / Out / Wearing, sharper Anime-Editorial 3D styling showing side temples and Ray-Ban Meta details with a 360° rotating hinged fold into/out of the case, eliminating `"Glasses session timed out"` false popups, and investigating Samsung showing 2 installed copies (`User 95 DUAL_APP` / `User 150 Secure Folder`).
+
+### Changes Made
+- **`WearablesManager.kt` & `IrisRuntime.kt`:**
+  - Read real hardware metadata (`DonState`, `HingeState`, `ChargingState`, `LinkState`, and `batteryLevel`) from `Wearables.devicesMetadata` into `GlassesStatus`.
+  - Gated `startButtonSession()` so sessions only spin up when glasses are genuinely active/worn (`btAudioConnected || donState == DONNED || mockEnabled`), and suppressed idle `"Glasses session timed out"` alerts when glasses are sitting unused/in case.
+- **`GlassesSceneCard.kt`:**
+  - Replaced flat 2D shapes with real 3D Euler projection (`rotate3D` + `project3D` + Z-sorted painter's order) rendering Wayfarer frame geometry, camera/LED modules, and hinged folding side temples.
+  - Added full `360°` Y-axis rotation paired with hinged arm folding (`88°`/`84°`) on **Removed <-> Charging Case** transitions, flying cleanly onto a sharp 3/4 anime-editorial portrait when **Wearing**.
+  - Kept live DAT + BT auto-detection as default (`AUTO LIVE`), with collapsible optional `Demo` preview chips and battery badge (`batteryPercent`).
+- **Dual-App Investigation:** Confirmed Samsung `UserInfo{95:DUAL_APP}` and `UserInfo{150:Secure Folder}` existed on device alongside `User 0`; targeted `--user 0` on install and cleaned `user 95` if present.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **3D Euler Vertex Renderer** | Pure Compose `Canvas` `Vec3` projection + Z depth-sort | Flat 2D paths or external GLTF engine | Enables genuine side temple visibility, hinged folding kinematics, and smooth `360°` spin between box and hand at 60fps with zero extra APK size. |
+| **Hardware-Gated Session Start** | Trigger DAT button session on `DONNED` / BT audio & suppress idle timeout banners | Polling `createSession` continuously while doffed | Stops nuisance `"Glasses session timed out"` popups while the glasses rest folded inside their charging case. |
+
+---
+
 ## Log Entry #32 — Fix Charging-Case Standby Sleep & Notification Dismissal (`hasActiveDevice` Latch)
 **Date:** 2026-12-16  
 **Trigger:** User placed glasses in the charging box and saw Iris's `"Iris active with Ray-Ban Meta"` notification remain visible; on-device `iris.log` confirmed `ACL_DISCONNECTED` + Headset/A2DP disconnects fired immediately, yet `evaluateStandbySleepNow()` kept staying active.

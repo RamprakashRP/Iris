@@ -24,8 +24,12 @@ import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.selectors.AutoDeviceSelector
 import com.meta.wearable.dat.core.session.DeviceSession
 import com.meta.wearable.dat.core.session.DeviceSessionState
+import com.meta.wearable.dat.core.types.ChargingState
 import com.meta.wearable.dat.core.types.DeviceCompatibility
 import com.meta.wearable.dat.core.types.DeviceIdentifier
+import com.meta.wearable.dat.core.types.DonState
+import com.meta.wearable.dat.core.types.HingeState
+import com.meta.wearable.dat.core.types.LinkState
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.meta.wearable.dat.core.types.RegistrationState
@@ -84,6 +88,11 @@ data class GlassesStatus(
     val registrationState: RegistrationState = RegistrationState.UNAVAILABLE,
     val devices: List<DeviceIdentifier> = emptyList(),
     val hasActiveDevice: Boolean = false,
+    val donState: DonState = DonState.UNKNOWN,
+    val hingeState: HingeState = HingeState.UNKNOWN,
+    val chargingState: ChargingState = ChargingState.UNKNOWN,
+    val linkState: LinkState = LinkState.DISCONNECTED,
+    val batteryPercent: Int = -1,
     val sessionState: DeviceSessionState = DeviceSessionState.STOPPED,
     val streamState: StreamState = StreamState.STOPPED,
     val inputsActive: Boolean = false,
@@ -219,6 +228,11 @@ class WearablesManager(
               val needsUpdate = meta.compatibility == DeviceCompatibility.DEVICE_UPDATE_REQUIRED
               _status.update {
                 it.copy(
+                    donState = meta.donState,
+                    hingeState = meta.hingeState,
+                    chargingState = meta.chargingState,
+                    linkState = meta.linkState,
+                    batteryPercent = meta.batteryLevel,
                     isFirmwareUpdateRequired = needsUpdate,
                     lastError =
                         if (needsUpdate) "Glasses firmware update required in Meta AI app."
@@ -589,7 +603,11 @@ class WearablesManager(
     Wearables.createSession(deviceSelector)
         .onSuccess { createdSession = it }
         .onFailure { error, _ ->
-          _status.update { it.copy(lastError = "Session failed: ${error.description}") }
+          if (_status.value.donState == DonState.DONNED || _status.value.mockEnabled) {
+            _status.update { it.copy(lastError = "Session failed: ${error.description}") }
+          } else {
+            Log.d(TAG, "Idle session skipped: ${error.description}")
+          }
         }
     val created = createdSession ?: return null
 
@@ -600,7 +618,9 @@ class WearablesManager(
     scope.launch {
       created.errors.collect { err ->
         Log.w(TAG, "Session error: ${err.description}")
-        _status.update { it.copy(lastError = err.description) }
+        if (_status.value.donState == DonState.DONNED || _status.value.mockEnabled) {
+          _status.update { it.copy(lastError = err.description) }
+        }
       }
     }
 
@@ -610,8 +630,14 @@ class WearablesManager(
           created.state.first { it == DeviceSessionState.STARTED }
         }
     if (started == null) {
-      _status.update {
-        it.copy(lastError = "Glasses session timed out. Try power-cycling the glasses.")
+      val s = _status.value
+      val isActuallyWorn = s.donState == DonState.DONNED || s.mockEnabled
+      if (isActuallyWorn) {
+        _status.update {
+          it.copy(lastError = "Glasses session timed out. Try power-cycling the glasses.")
+        }
+      } else {
+        Log.d(TAG, "Glasses session timed out while idle/in-case (don=${s.donState}, charging=${s.chargingState})")
       }
       created.stop()
       session = null
