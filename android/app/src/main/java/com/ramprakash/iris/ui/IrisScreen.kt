@@ -1,6 +1,7 @@
 package com.ramprakash.iris.ui
 
 import android.app.Activity
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -57,10 +58,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ramprakash.iris.audio.ListenMode
 import com.ramprakash.iris.network.ConnectionState
+import com.ramprakash.iris.runtime.ChatMessage
+import com.ramprakash.iris.runtime.IrisRuntime
+import com.ramprakash.iris.runtime.IrisUiState
+import com.ramprakash.iris.runtime.PersonaPreset
+import com.ramprakash.iris.runtime.TtsProvider
+import com.ramprakash.iris.service.SystemHealthHelper
 
 private val IrisCardBorder = BorderStroke(1.dp, Color(0xFF181E29))
 
@@ -100,6 +112,7 @@ fun IrisAppRoot(
               state = state,
               showSettings = showSettings,
               onToggleSettings = { showSettings = !showSettings },
+              onToggleMaster = { viewModel.setMasterActive(it) },
           )
         }
 
@@ -166,12 +179,24 @@ fun IrisAppRoot(
           item {
             ServerSettingsCard(
                 state = state,
-                onSave = { home, away, port, token ->
-                  viewModel.updateServerSettings(home, away, port, token)
+                onSave = { home, away, port, token, useTls ->
+                  viewModel.updateServerSettings(home, away, port, token, useTls)
                 },
                 onConnect = { viewModel.connectServer() },
                 onDisconnect = { viewModel.disconnectServer() },
                 onWakeWordChange = { viewModel.updateWakeWord(it) },
+            )
+          }
+
+          item {
+            SystemHealthCard(state = state)
+          }
+
+          item {
+            DiagnosticsCard(
+                lines = state.diagnosticsLines,
+                onClear = { viewModel.clearDiagnostics() },
+                onExport = { viewModel.exportDiagnostics() },
             )
           }
         }
@@ -235,6 +260,7 @@ private fun HeaderStatusCard(
     state: IrisUiState,
     showSettings: Boolean,
     onToggleSettings: () -> Unit,
+    onToggleMaster: (Boolean) -> Unit,
 ) {
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
@@ -247,16 +273,23 @@ private fun HeaderStatusCard(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
           Text("IRIS", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
           Text(
-              "Ray-Ban Meta Gen 2 Bridge",
+              if (state.masterEnabled) {
+                "Active (runs even if UI closed)"
+              } else {
+                "OFF — Glasses in normal stock mode"
+              },
               style = MaterialTheme.typography.bodySmall,
-              color = Color(0xFF9CA3AF),
+              color = if (state.masterEnabled) Color(0xFF34D399) else Color(0xFFFBBF24),
           )
         }
-        OutlinedButton(onClick = onToggleSettings) {
-          Text(if (showSettings) "Hide Setup" else "Setup")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Switch(checked = state.masterEnabled, onCheckedChange = onToggleMaster)
+          OutlinedButton(onClick = onToggleSettings) {
+            Text(if (showSettings) "Hide" else "Setup")
+          }
         }
       }
       Spacer(Modifier.height(12.dp))
@@ -264,17 +297,19 @@ private fun HeaderStatusCard(
         StatusDot(
             label =
                 when {
+                  !state.masterEnabled -> "Stock Mode"
                   state.glasses.mockEnabled -> "Mock Glasses"
                   state.glasses.hasActiveDevice -> "Glasses Ready"
                   state.glasses.isRegistered -> "Registered (Idle)"
                   else -> "Glasses Disconnected"
                 },
-            active = state.glasses.hasActiveDevice || state.glasses.mockEnabled,
+            active = state.masterEnabled && (state.glasses.hasActiveDevice || state.glasses.mockEnabled),
         )
         StatusDot(
             label =
                 if (state.bridge.state == ConnectionState.CONNECTED) {
-                  "Server (${state.bridge.activeEndpointLabel})"
+                  val proto = if (state.useTls) "wss" else "ws"
+                  "Server (${state.bridge.activeEndpointLabel}/$proto)"
                 } else {
                   state.bridge.state.label
                 },
@@ -540,7 +575,7 @@ private fun PersonaAndAudioCard(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        IrisViewModel.CLOUD_VOICES.forEach { v ->
+        IrisRuntime.CLOUD_VOICES.forEach { v ->
           FilterChip(
               selected = state.cloudVoice == v,
               onClick = { onSelectCloudVoice(v) },
@@ -661,7 +696,7 @@ private fun GlassesCard(
 @Composable
 private fun ServerSettingsCard(
     state: IrisUiState,
-    onSave: (String, String, String, String) -> Unit,
+    onSave: (String, String, String, String, Boolean) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onWakeWordChange: (String) -> Unit,
@@ -671,6 +706,7 @@ private fun ServerSettingsCard(
   var port by remember(state.port) { mutableStateOf(state.port) }
   var token by remember(state.token) { mutableStateOf(state.token) }
   var wakeWord by remember(state.wakeWord) { mutableStateOf(state.wakeWord) }
+  var useTls by remember(state.useTls) { mutableStateOf(state.useTls) }
 
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
@@ -723,12 +759,27 @@ private fun ServerSettingsCard(
           singleLine = true,
       )
       Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Use TLS (wss://) (M5.2)", style = MaterialTheme.typography.bodyMedium)
+          Text(
+              "Enable when bridge uses IRIS_TLS_CERT / IRIS_TLS_KEY outside Tailscale",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        Switch(checked = useTls, onCheckedChange = { useTls = it })
+      }
+      Row(
           modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
           horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Button(
             onClick = {
-              onSave(homeHost, awayHost, port, token)
+              onSave(homeHost, awayHost, port, token, useTls)
               onConnect()
             },
         ) {
@@ -737,6 +788,114 @@ private fun ServerSettingsCard(
         if (state.bridge.state != ConnectionState.DISCONNECTED) {
           OutlinedButton(onClick = onDisconnect) { Text("Disconnect") }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SystemHealthCard(state: IrisUiState) {
+  val context = LocalContext.current
+  val h = state.systemHealth
+  Card(
+      colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      border = IrisCardBorder,
+      shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text("Samsung One UI Health & Battery (M5.4)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+      Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        StatusDot(
+            label = if (h.batteryUnrestricted) "Battery: Unrestricted" else "Battery: Optimized!",
+            active = h.batteryUnrestricted,
+        )
+        StatusDot(label = "Mic", active = h.recordAudioGranted)
+        StatusDot(label = "Bluetooth", active = h.bluetoothConnectGranted)
+        StatusDot(label = "Notifications", active = h.notificationsGranted)
+      }
+      if (!h.batteryUnrestricted) {
+        Text(
+            "One UI may kill Iris when swiped from Recents unless Battery is set to Unrestricted.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFFFBBF24),
+        )
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { SystemHealthHelper.openBatteryUnrestrictedSettings(context) }) {
+          Text(if (h.batteryUnrestricted) "Battery Settings" else "Set Unrestricted Battery")
+        }
+        OutlinedButton(onClick = { SystemHealthHelper.openAppDetails(context) }) {
+          Text("App Info")
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DiagnosticsCard(
+    lines: List<String>,
+    onClear: () -> Unit,
+    onExport: () -> String,
+) {
+  val context = LocalContext.current
+  val clipboard = LocalClipboardManager.current
+  var expanded by remember { mutableStateOf(false) }
+
+  Card(
+      colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      border = IrisCardBorder,
+      shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text("Diagnostics Log (${lines.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        OutlinedButton(onClick = { expanded = !expanded }) {
+          Text(if (expanded) "Hide" else "View")
+        }
+      }
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+            onClick = {
+              clipboard.setText(AnnotatedString(onExport()))
+            },
+        ) {
+          Text("Copy Log")
+        }
+        OutlinedButton(
+            onClick = {
+              val shareIntent =
+                  Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Iris Diagnostics Log")
+                    putExtra(Intent.EXTRA_TEXT, onExport())
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  }
+              runCatching {
+                context.startActivity(Intent.createChooser(shareIntent, "Export Iris Log").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+              }
+            },
+        ) {
+          Text("Share")
+        }
+        OutlinedButton(onClick = onClear) {
+          Text("Clear")
+        }
+      }
+      if (expanded) {
+        val recentText =
+            lines.takeLast(25).joinToString("\n").ifBlank { "No diagnostic events logged yet." }
+        Text(
+            recentText,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = Color(0xFF94A3B8),
+            lineHeight = 15.sp,
+        )
       }
     }
   }

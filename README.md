@@ -25,10 +25,13 @@ Ray-Ban Meta Gen 2 ──Bluetooth──▶ Samsung S26 Ultra (Iris APK) ──W
 
 ---
 
-## Features (Modules 1 – 4)
+## Features (Modules 1 – 5)
 
 - **100% Windows + Android Native:** No Mac, no Xcode, no iPhone, and no 7-day Apple sideload expiry.
 - **Meta Wearables DAT SDK `1.1.1`:** Uses Maven Central artifacts (`mwdat-core`, `mwdat-camera`, `mwdat-inputs`, `mwdat-mockdevice`) with Developer Mode support.
+- **True App-Closed Background Mode + Single Master Toggle (`M5.5`):** Process-wide `IrisRuntime` + `START_STICKY` foreground service keeps glasses, buttons, and WebSocket alive even when you swipe Iris closed from Samsung Recents; turn the **Master Switch** OFF (in-app, persistent notification **Stop (Stock Mode)** action, or the **Iris Glasses** Quick Settings tile) to return your glasses to stock behavior immediately.
+- **Instant Wi-Fi / 5G / Tailscale Handoff & Security (`M5.1` / `M5.2`):** `ConnectivityManager.NetworkCallback` re-probes Home vs. Away endpoints on network transitions without waiting for ping timeout, with optional TLS (`wss://`) and LAN/Tailscale-only bridge binding (`auto-private` / `tailscale-only`).
+- **Samsung One UI Health Check & Rotating Logs (`M5.3` / `M5.4`):** In-app card detecting `IGNORE_BATTERY_OPTIMIZATIONS` / Unrestricted battery status with 1-tap Settings shortcut, plus `256 KB` rotating diagnostics logs (`Copy` / `Share`).
 - **Hands-Free Hardware Inputs (`M2.1`):** Optional glasses capture button triggers (single-press = Talk, double-press = Talk + See, Back/Button = Interrupt) via `mwdat-inputs`.
 - **Gemini Live Bidirectional Audio & ~1fps Continuous Video (`M4.2`):** Real-time duplex voice (`16kHz` PCM up / `24kHz` PCM down with AEC & barge-in interrupt) + ~1fps glasses video stream via `gemini-2.5-flash-native-audio-latest`.
 - **High-Accuracy Direct Audio Fallback (`M4.1`):** Optional toggle streams raw 16kHz mono WAV straight to Gemini multimodal audio input, bypassing Android STT mishearings.

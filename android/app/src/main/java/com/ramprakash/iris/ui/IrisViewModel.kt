@@ -2,662 +2,153 @@ package com.ramprakash.iris.ui
 
 import android.app.Activity
 import android.app.Application
-import android.content.Context
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
-import com.ramprakash.iris.audio.AudioUiState
-import com.ramprakash.iris.audio.FastPathResult
-import com.ramprakash.iris.audio.IrisAudioController
+import com.ramprakash.iris.IrisApplication
 import com.ramprakash.iris.audio.ListenMode
-import com.ramprakash.iris.audio.LocalFastPath
-import com.ramprakash.iris.network.BridgeEvent
-import com.ramprakash.iris.network.BridgeStatus
-import com.ramprakash.iris.network.ConnectionState
-import com.ramprakash.iris.network.IrisBridgeClient
-import com.ramprakash.iris.service.IrisForegroundService
-import com.ramprakash.iris.wearables.GlassesStatus
-import com.ramprakash.iris.wearables.GlassesTrigger
-import com.ramprakash.iris.wearables.VisionQualityProfile
-import com.ramprakash.iris.wearables.WearablesManager
-import java.util.Locale
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.ramprakash.iris.runtime.IrisUiState
+import com.ramprakash.iris.runtime.PersonaPreset
+import com.ramprakash.iris.runtime.TtsProvider
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-
-enum class TtsProvider(val id: String, val label: String) {
-  ANDROID("android", "Android TTS"),
-  GEMINI("gemini", "Gemini TTS"),
-  ELEVENLABS("elevenlabs", "ElevenLabs"),
-}
-
-enum class PersonaPreset(val id: String, val label: String) {
-  WARM("warm", "Natural Warm"),
-  CONCISE("concise", "Concise Direct"),
-  WITTY("witty", "Witty Companion"),
-  COACH("coach", "Calm Coach"),
-}
-
-data class ChatMessage(
-    val id: Long,
-    val fromUser: Boolean,
-    val text: String,
-    val hadImage: Boolean = false,
-    val metaLabel: String? = null,
-)
-
-data class IrisUiState(
-    val homeHost: String = "",
-    val awayHost: String = "",
-    val port: String = "8765",
-    val token: String = "",
-    val wakeWord: String = "hey iris",
-    val listenMode: ListenMode = ListenMode.PUSH_TO_TALK,
-    val pocketServiceEnabled: Boolean = false,
-    val autoFollowUpEnabled: Boolean = false,
-    val hardwareButtonsEnabled: Boolean = true,
-    val nativePcmAudioEnabled: Boolean = false,
-    val directAudioEnabled: Boolean = false,
-    val ttsProvider: TtsProvider = TtsProvider.ANDROID,
-    val cloudVoice: String = "Aoede",
-    val personaPreset: PersonaPreset = PersonaPreset.WARM,
-    val customPersona: String = "",
-    val speechRate: Float = 1.0f,
-    val liveActive: Boolean = false,
-    val liveWithVideo: Boolean = false,
-    val liveStatus: String = "",
-    val livePartialText: String = "",
-    val isSending: Boolean = false,
-    val glasses: GlassesStatus = GlassesStatus(),
-    val audio: AudioUiState = AudioUiState(),
-    val bridge: BridgeStatus = BridgeStatus(),
-    val messages: List<ChatMessage> = emptyList(),
-    val bannerError: String? = null,
-)
 
 /**
- * Coordinates the Glasses SDK (WearablesManager), Voice I/O (IrisAudioController), and Backend
- * WebSocket bridge (IrisBridgeClient).
+ * Thin lifecycle-aware ViewModel facade over the process-scoped [com.ramprakash.iris.runtime.IrisRuntime]
+ * so background audio, Meta DAT sessions, and WebSocket connections survive when the UI is swiped
+ * away from Recents (Module 5 M5.5).
  */
 class IrisViewModel(application: Application) : AndroidViewModel(application) {
-  companion object {
-    private const val PREFS = "iris_prefs"
-    val CLOUD_VOICES = listOf("Aoede", "Kore", "Puck", "Fenrir", "Charon", "Leda")
-    private val VISION_PHRASE_PATTERNS =
-        listOf(
-            "what is this",
-            "what is that",
-            "what's this",
-            "what's that",
-            "what am i looking at",
-            "what do you see",
-            "in front of me",
-            "look at this",
-            "look at that",
-            "looking at",
-            "read this",
-            "read that",
-            "describe this",
-            "describe that",
-            "identify this",
-            "identify that",
-            "who is this",
-            "check this",
-            "take a photo",
-            "take a picture",
-            "glasses camera",
-        ).map { Regex("""\b${Regex.escape(it)}\b""") }
-    private val HIGH_DETAIL_VISION_REGEX =
-        Regex(
-            """\b(?:read|menu|label|code|sign|price|receipt|ingredients|serial|text|zoom|small|number|document|page|nutrition|nutritional|calories)\b""",
-        )
-    private val QUICK_CAPTURE_PREFIXES =
-        listOf(
-            "save this",
-            "save photo",
-            "save note",
-            "capture this",
-            "capture photo",
-            "test capture",
-            "quick note",
-            "remember this",
-            "note to self",
-            "take a note",
-            "note:",
-        )
-  }
+  private val runtime = (application as IrisApplication).runtime
 
-  private val prefs = application.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-  private val wearables = WearablesManager(application, viewModelScope)
-  private val bridge = IrisBridgeClient(viewModelScope)
-  private val audio = IrisAudioController(application) { transcript -> handleUserTranscript(transcript) }
-
-  private val _uiState =
-      MutableStateFlow(
-          IrisUiState(
-              homeHost = prefs.getString("home_host", "") ?: "",
-              awayHost = prefs.getString("away_host", "") ?: "",
-              port = prefs.getString("port", "8765") ?: "8765",
-              token = prefs.getString("token", "") ?: "",
-              wakeWord = prefs.getString("wake_word", "hey iris") ?: "hey iris",
-              directAudioEnabled = prefs.getBoolean("direct_audio", false),
-              ttsProvider =
-                  TtsProvider.entries.firstOrNull {
-                    it.id == prefs.getString("tts_provider", "android")
-                  } ?: TtsProvider.ANDROID,
-              cloudVoice = prefs.getString("cloud_voice", "Aoede") ?: "Aoede",
-              personaPreset =
-                  PersonaPreset.entries.firstOrNull {
-                    it.id == prefs.getString("persona_preset", "warm")
-                  } ?: PersonaPreset.WARM,
-              customPersona = prefs.getString("custom_persona", "") ?: "",
-              speechRate = prefs.getFloat("speech_rate", 1.0f),
-          ),
-      )
-  val uiState: StateFlow<IrisUiState> = _uiState.asStateFlow()
-
-  private var messageSeq = 0L
-  private var forceVisionNextUtterance = false
-  private var buttonSessionArmedOnce = false
-  private var lastAssistantReply: String? = null
-  private var requestWearablesPermission: (suspend (Permission) -> PermissionStatus)? = null
-
-  init {
-    audio.setWakeWord(_uiState.value.wakeWord)
-    audio.setSpeechStyle(_uiState.value.speechRate)
-
-    viewModelScope.launch {
-      wearables.status.collect { g ->
-        _uiState.update { it.copy(glasses = g) }
-        audio.setExternalPcmSourceActive(g.nativeAudioActive)
-        if (_uiState.value.hardwareButtonsEnabled &&
-            !buttonSessionArmedOnce &&
-            g.hasActiveDevice &&
-            (g.isRegistered || g.mockEnabled)) {
-          buttonSessionArmedOnce = true
-          wearables.startButtonSession()
-        }
-        if (!g.hasActiveDevice) {
-          buttonSessionArmedOnce = false
-        }
-      }
-    }
-    viewModelScope.launch {
-      wearables.triggers.collect { trigger ->
-        when (trigger) {
-          GlassesTrigger.TALK -> startTalk(withVision = false)
-          GlassesTrigger.TALK_WITH_VISION -> startTalk(withVision = true)
-          GlassesTrigger.INTERRUPT -> interrupt()
-        }
-      }
-    }
-    viewModelScope.launch {
-      wearables.pcmAudioFrames.collect { samples ->
-        audio.onExternalPcmFrame(samples)
-      }
-    }
-    viewModelScope.launch {
-      audio.state.collect { a -> _uiState.update { it.copy(audio = a) } }
-    }
-    viewModelScope.launch {
-      bridge.status.collect { b ->
-        _uiState.update { state ->
-          val clearedSending =
-              if (b.state == ConnectionState.DISCONNECTED && state.isSending) false
-              else state.isSending
-          state.copy(bridge = b, isSending = clearedSending)
-        }
-      }
-    }
-    viewModelScope.launch {
-      bridge.events.collect { event ->
-        when (event) {
-          is BridgeEvent.Reply -> {
-            lastAssistantReply = event.text
-            _uiState.update { it.copy(isSending = false, bannerError = null) }
-            appendMessage(fromUser = false, text = event.text, hadImage = false, metaLabel = event.metaLabel)
-            val expectFollowUp =
-                _uiState.value.autoFollowUpEnabled && event.text.trimEnd().endsWith("?")
-            if (!event.audioBase64.isNullOrBlank()) {
-              audio.playEncodedSpeech(
-                  audioBase64 = event.audioBase64,
-                  mimeType = event.audioMimeType ?: "audio/wav",
-                  fallbackText = event.text,
-                  expectFollowUp = expectFollowUp,
-              )
-            } else {
-              audio.speak(event.text, expectFollowUp = expectFollowUp)
-            }
-          }
-          is BridgeEvent.LiveStarted -> {
-            _uiState.update { it.copy(liveStatus = "Live active (${event.model})") }
-            audio.startLiveAudio(viewModelScope) { pcmB64 -> bridge.sendLiveAudio(pcmB64) }
-            if (_uiState.value.liveWithVideo) {
-              val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
-              wearables.startLiveVideoLoop(
-                  onFrameJpeg = { jpeg -> bridge.sendLiveVideo(jpeg) },
-                  requestCameraPermission = { requester(Permission.CAMERA) },
-              )
-            }
-          }
-          is BridgeEvent.LiveAudio -> {
-            audio.enqueueLiveSpeakerPcm(event.pcmBase64, event.sampleRate)
-          }
-          is BridgeEvent.LiveInterrupted -> {
-            audio.clearLiveSpeakerQueue()
-          }
-          is BridgeEvent.LiveTranscript -> {
-            if (!event.isFinal) {
-              val prefix = if (event.role == "user") "You" else "Iris"
-              _uiState.update { it.copy(livePartialText = "$prefix: ${event.text}") }
-            } else {
-              _uiState.update { it.copy(livePartialText = "") }
-              val isUser = event.role == "user"
-              appendMessage(
-                  fromUser = isUser,
-                  text = event.text,
-                  hadImage = false,
-                  metaLabel = if (isUser) "live-voice" else "gemini-live",
-              )
-            }
-          }
-          is BridgeEvent.LiveStopped -> {
-            audio.stopLiveAudio()
-            wearables.stopLiveVideoLoop()
-            _uiState.update {
-              it.copy(liveActive = false, liveWithVideo = false, liveStatus = "", livePartialText = "")
-            }
-          }
-          is BridgeEvent.LiveError -> {
-            audio.stopLiveAudio()
-            wearables.stopLiveVideoLoop()
-            _uiState.update {
-              it.copy(
-                  liveActive = false,
-                  liveWithVideo = false,
-                  liveStatus = "",
-                  livePartialText = "",
-                  bannerError = event.message,
-              )
-            }
-          }
-          is BridgeEvent.ServerError -> {
-            _uiState.update { it.copy(isSending = false, bannerError = event.message) }
-          }
-        }
-      }
-    }
-
-    if (_uiState.value.homeHost.isNotBlank() || _uiState.value.awayHost.isNotBlank()) {
-      connectServer()
-    }
-  }
+  val uiState: StateFlow<IrisUiState> = runtime.uiState
 
   fun attachWearablesPermissionRequester(requester: suspend (Permission) -> PermissionStatus) {
-    requestWearablesPermission = requester
+    runtime.attachWearablesPermissionRequester(requester)
   }
 
   fun onRuntimePermissionsGranted() {
-    wearables.ensureInitialized()
+    runtime.onRuntimePermissionsGranted()
   }
 
-  fun updateServerSettings(homeHost: String, awayHost: String, port: String, token: String) {
-    val cleanPort = port.filter { it.isDigit() }.ifEmpty { "8765" }
-    prefs.edit()
-        .putString("home_host", homeHost)
-        .putString("away_host", awayHost)
-        .putString("port", cleanPort)
-        .putString("token", token)
-        .apply()
-    _uiState.update {
-      it.copy(homeHost = homeHost, awayHost = awayHost, port = cleanPort, token = token)
-    }
+  fun refreshSystemHealth() {
+    runtime.refreshSystemHealth()
+  }
+
+  fun setMasterActive(enabled: Boolean) {
+    runtime.setMasterActive(enabled)
+  }
+
+  fun updateServerSettings(
+      homeHost: String,
+      awayHost: String,
+      port: String,
+      token: String,
+      useTls: Boolean,
+  ) {
+    runtime.updateServerSettings(homeHost, awayHost, port, token, useTls)
   }
 
   fun updateWakeWord(word: String) {
-    prefs.edit().putString("wake_word", word).apply()
-    audio.setWakeWord(word)
-    _uiState.update { it.copy(wakeWord = word) }
+    runtime.updateWakeWord(word)
   }
 
   fun connectServer() {
-    val state = _uiState.value
-    val portNum = state.port.toIntOrNull() ?: 8765
-    bridge.connect(state.homeHost, state.awayHost, portNum, state.token)
+    runtime.connectServer()
   }
 
   fun disconnectServer() {
-    bridge.disconnect()
+    runtime.disconnectServer()
   }
 
   fun connectGlasses(activity: Activity) {
-    wearables.startRegistration(activity)
+    runtime.connectGlasses(activity)
   }
 
   fun disconnectGlasses(activity: Activity) {
-    wearables.startUnregistration(activity)
+    runtime.disconnectGlasses(activity)
   }
 
   fun toggleMockGlasses() {
-    wearables.toggleMockGlasses(!_uiState.value.glasses.mockEnabled)
+    runtime.toggleMockGlasses()
   }
 
   fun setListenMode(mode: ListenMode) {
-    _uiState.update { it.copy(listenMode = mode) }
-    when (mode) {
-      ListenMode.PUSH_TO_TALK -> audio.stopListening()
-      ListenMode.WAKE_WORD -> audio.startListening(continuous = true, useWakeWord = true)
-      ListenMode.CONTINUOUS -> audio.startListening(continuous = true, useWakeWord = false)
-    }
+    runtime.setListenMode(mode)
   }
 
   fun togglePocketService() {
-    val next = !_uiState.value.pocketServiceEnabled
-    if (next) {
-      IrisForegroundService.start(getApplication())
-    } else {
-      IrisForegroundService.stop(getApplication())
-    }
-    _uiState.update { it.copy(pocketServiceEnabled = next) }
+    runtime.togglePocketService()
   }
 
   fun toggleAutoFollowUp() {
-    _uiState.update { it.copy(autoFollowUpEnabled = !it.autoFollowUpEnabled) }
+    runtime.toggleAutoFollowUp()
   }
 
   fun toggleHardwareButtons() {
-    val next = !_uiState.value.hardwareButtonsEnabled
-    wearables.hardwareButtonsEnabled = next
-    _uiState.update { it.copy(hardwareButtonsEnabled = next) }
-    viewModelScope.launch {
-      if (next) {
-        wearables.startButtonSession()
-      } else {
-        wearables.stopCameraAndSession()
-      }
-    }
+    runtime.toggleHardwareButtons()
   }
 
   fun toggleNativePcmAudio() {
-    val next = !_uiState.value.nativePcmAudioEnabled
-    _uiState.update { it.copy(nativePcmAudioEnabled = next) }
-    viewModelScope.launch {
-      if (next) {
-        val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
-        val ok = wearables.startNativePcmStream(requester)
-        if (!ok) {
-          _uiState.update { it.copy(nativePcmAudioEnabled = false) }
-        }
-      } else {
-        wearables.stopNativePcmStream()
-      }
-    }
+    runtime.toggleNativePcmAudio()
   }
 
   fun toggleDirectAudio() {
-    val next = !_uiState.value.directAudioEnabled
-    prefs.edit().putBoolean("direct_audio", next).apply()
-    _uiState.update { it.copy(directAudioEnabled = next) }
+    runtime.toggleDirectAudio()
   }
 
   fun setTtsProvider(provider: TtsProvider) {
-    prefs.edit().putString("tts_provider", provider.id).apply()
-    _uiState.update { it.copy(ttsProvider = provider) }
+    runtime.setTtsProvider(provider)
   }
 
   fun setCloudVoice(voice: String) {
-    prefs.edit().putString("cloud_voice", voice).apply()
-    _uiState.update { it.copy(cloudVoice = voice) }
+    runtime.setCloudVoice(voice)
   }
 
   fun setPersonaPreset(preset: PersonaPreset) {
-    prefs.edit().putString("persona_preset", preset.id).apply()
-    _uiState.update { it.copy(personaPreset = preset) }
+    runtime.setPersonaPreset(preset)
   }
 
   fun setCustomPersona(style: String) {
-    prefs.edit().putString("custom_persona", style).apply()
-    _uiState.update { it.copy(customPersona = style) }
+    runtime.setCustomPersona(style)
   }
 
   fun setSpeechRate(rate: Float) {
-    val clamped = rate.coerceIn(0.75f, 1.4f)
-    prefs.edit().putFloat("speech_rate", clamped).apply()
-    audio.setSpeechStyle(clamped)
-    _uiState.update { it.copy(speechRate = clamped) }
+    runtime.setSpeechRate(rate)
   }
 
   fun startLiveSession(withVideo: Boolean) {
-    if (_uiState.value.bridge.state != ConnectionState.CONNECTED) {
-      _uiState.update { it.copy(bannerError = "Connect to bridge server before starting Gemini Live.") }
-      return
-    }
-    audio.stopSpeaking()
-    audio.stopListening()
-    val s = _uiState.value
-    _uiState.update {
-      it.copy(
-          listenMode = ListenMode.PUSH_TO_TALK,
-          liveActive = true,
-          liveWithVideo = withVideo,
-          liveStatus = if (withVideo) "Starting Live + 1fps Video..." else "Starting Live Audio...",
-          livePartialText = "",
-          bannerError = null,
-      )
-    }
-    bridge.sendLiveStart(
-        persona = s.personaPreset.id,
-        customPersona = s.customPersona,
-        voiceName = s.cloudVoice,
-        withVideo = withVideo,
-    )
+    runtime.startLiveSession(withVideo)
   }
 
   fun stopLiveSession() {
-    bridge.sendLiveStop()
-    audio.stopLiveAudio()
-    wearables.stopLiveVideoLoop()
-    _uiState.update {
-      it.copy(liveActive = false, liveWithVideo = false, liveStatus = "", livePartialText = "")
-    }
+    runtime.stopLiveSession()
   }
 
   fun startTalk(withVision: Boolean) {
-    if (_uiState.value.liveActive) return
-    forceVisionNextUtterance = withVision
-    if (_uiState.value.directAudioEnabled) {
-      audio.captureRawAudioQuery { wav -> handleRawAudioQuery(wav, wantsVision = withVision) }
-    } else {
-      audio.startListening(continuous = false, useWakeWord = false)
-    }
+    runtime.startTalk(withVision)
   }
 
   fun interrupt() {
-    if (_uiState.value.liveActive) {
-      stopLiveSession()
-    }
-    audio.stopSpeaking()
-    audio.stopListening()
-    _uiState.update { it.copy(listenMode = ListenMode.PUSH_TO_TALK) }
+    runtime.interrupt()
   }
 
   fun sendManualPrompt(prompt: String, withVision: Boolean) {
-    if (prompt.isBlank()) return
-    forceVisionNextUtterance = withVision
-    handleUserTranscript(prompt.trim())
+    runtime.sendManualPrompt(prompt, withVision)
   }
 
   fun clearError() {
-    _uiState.update { it.copy(bannerError = null) }
+    runtime.clearError()
   }
 
-  private fun handleUserTranscript(transcript: String) {
-    val forcedVision = forceVisionNextUtterance
-    val fastPath =
-        LocalFastPath.tryHandle(
-            context = getApplication(),
-            rawTranscript = transcript,
-            lastAssistantReply = lastAssistantReply,
-            forceVision = forcedVision,
-        )
-    if (fastPath != null) {
-      forceVisionNextUtterance = false
-      when (fastPath) {
-        FastPathResult.Interrupt -> interrupt()
-        is FastPathResult.LocalReply -> {
-          appendMessage(fromUser = true, text = transcript, hadImage = false)
-          appendMessage(
-              fromUser = false,
-              text = fastPath.text,
-              hadImage = false,
-              metaLabel = "phone-fast · 0 tok",
-          )
-          bridge.sendFastPathTelemetry(transcript, fastPath.text)
-          audio.speak(fastPath.text, expectFollowUp = false)
-        }
-      }
-      return
-    }
-
-    val quickCapture = isQuickCapture(transcript)
-    val lower = transcript.lowercase(Locale.US)
-    val wantsVision =
-        forcedVision ||
-            shouldAttachVision(transcript) ||
-            (quickCapture &&
-                (lower.contains("this") ||
-                    lower.contains("photo") ||
-                    lower.contains("capture") ||
-                    lower.contains("picture")))
-    forceVisionNextUtterance = false
-    val visionProfile = selectVisionProfile(lower)
-
-    viewModelScope.launch {
-      _uiState.update { it.copy(isSending = true, bannerError = null) }
-
-      val jpeg =
-          if (wantsVision) {
-            val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
-            wearables.captureSnapshotJpeg(profile = visionProfile) { requester(Permission.CAMERA) }
-          } else {
-            null
-          }
-
-      if (_uiState.value.bridge.state != ConnectionState.CONNECTED) {
-        _uiState.update {
-          it.copy(
-              isSending = false,
-              bannerError = "Not connected to server. Check Host/Port and tap Connect.",
-          )
-        }
-        return@launch
-      }
-
-      appendMessage(fromUser = true, text = transcript, hadImage = jpeg != null)
-      val s = _uiState.value
-      val sent =
-          if (quickCapture) {
-            bridge.sendCapture(transcript, jpeg)
-          } else {
-            bridge.sendQuery(
-                text = transcript,
-                imageJpeg = jpeg,
-                visionProfile = visionProfile.label,
-                persona = s.personaPreset.id,
-                customPersona = s.customPersona,
-                ttsProvider = s.ttsProvider.id,
-                ttsVoice = s.cloudVoice,
-            )
-          }
-      if (!sent) {
-        _uiState.update {
-          it.copy(isSending = false, bannerError = "Failed to send message over WebSocket.")
-        }
-      }
-    }
+  fun clearDiagnostics() {
+    runtime.clearDiagnostics()
   }
 
-  private fun handleRawAudioQuery(wavBytes: ByteArray, wantsVision: Boolean) {
-    forceVisionNextUtterance = false
-    viewModelScope.launch {
-      _uiState.update { it.copy(isSending = true, bannerError = null) }
-      val jpeg =
-          if (wantsVision) {
-            val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
-            wearables.captureSnapshotJpeg(profile = VisionQualityProfile.STANDARD) {
-              requester(Permission.CAMERA)
-            }
-          } else {
-            null
-          }
-      if (_uiState.value.bridge.state != ConnectionState.CONNECTED) {
-        _uiState.update {
-          it.copy(isSending = false, bannerError = "Not connected to server. Check Host/Port.")
-        }
-        return@launch
-      }
-      val kb = wavBytes.size / 1024
-      appendMessage(fromUser = true, text = "[Direct Voice Clip · ${kb} KB]", hadImage = jpeg != null)
-      val s = _uiState.value
-      val sent =
-          bridge.sendQuery(
-              text = "",
-              imageJpeg = jpeg,
-              visionProfile = if (jpeg != null) VisionQualityProfile.STANDARD.label else null,
-              audioWav = wavBytes,
-              persona = s.personaPreset.id,
-              customPersona = s.customPersona,
-              ttsProvider = s.ttsProvider.id,
-              ttsVoice = s.cloudVoice,
-          )
-      if (!sent) {
-        _uiState.update {
-          it.copy(isSending = false, bannerError = "Failed to send direct audio clip.")
-        }
-      }
-    }
-  }
-
-  private fun selectVisionProfile(lowerTranscript: String): VisionQualityProfile =
-      if (HIGH_DETAIL_VISION_REGEX.containsMatchIn(lowerTranscript)) {
-        VisionQualityProfile.HIGH_DETAIL
-      } else {
-        VisionQualityProfile.STANDARD
-      }
-
-  private fun isQuickCapture(text: String): Boolean {
-    val lower = text.trim().lowercase(Locale.US)
-    return QUICK_CAPTURE_PREFIXES.any { lower.startsWith(it) }
-  }
-
-  private fun shouldAttachVision(text: String): Boolean {
-    val lower = text.lowercase(Locale.US)
-    return VISION_PHRASE_PATTERNS.any { it.containsMatchIn(lower) }
-  }
-
-  private fun appendMessage(
-      fromUser: Boolean,
-      text: String,
-      hadImage: Boolean,
-      metaLabel: String? = null,
-  ) {
-    messageSeq += 1
-    _uiState.update { state ->
-      state.copy(
-          messages =
-              (state.messages + ChatMessage(messageSeq, fromUser, text, hadImage, metaLabel))
-                  .takeLast(40),
-      )
-    }
-  }
+  fun exportDiagnostics(): String = runtime.exportDiagnostics()
 
   override fun onCleared() {
     super.onCleared()
-    audio.shutdown()
-    bridge.disconnect()
-    wearables.stopCameraAndSession()
+    // Detach Activity-scoped permission launcher only; keep IrisRuntime alive in background.
+    runtime.attachWearablesPermissionRequester(null)
   }
 }

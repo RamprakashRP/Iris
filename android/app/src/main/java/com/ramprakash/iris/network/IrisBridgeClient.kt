@@ -1,12 +1,21 @@
 package com.ramprakash.iris.network
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Base64
 import android.util.Log
+import com.ramprakash.iris.diagnostics.IrisDiagnostics
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -63,6 +72,7 @@ sealed interface BridgeEvent {
  * Project 2 (Personal AI Agent). Supports Home LAN + Away Tailscale host fallback.
  */
 class IrisBridgeClient(
+    context: Context,
     private val scope: CoroutineScope,
 ) {
   companion object {
@@ -81,6 +91,9 @@ class IrisBridgeClient(
     }
   }
 
+  private val connectivityManager =
+      context.applicationContext.getSystemService(ConnectivityManager::class.java)
+
   private val client =
       OkHttpClient.Builder()
           .connectTimeout(5, TimeUnit.SECONDS)
@@ -96,34 +109,73 @@ class IrisBridgeClient(
 
   private var webSocket: WebSocket? = null
   private var reconnectJob: Job? = null
+  private var handoffJob: Job? = null
   private var shouldStayConnected = false
+  private var networkCallbackRegistered = false
 
   private var savedHomeHost = ""
   private var savedAwayHost = ""
   private var savedPort = 8765
   private var savedToken = ""
+  private var savedUseTls = false
   private var tryAwayNext = false
+  private var lastNetworkKey = ""
 
-  fun connect(homeHost: String, awayHost: String, port: Int, token: String) {
+  private val networkCallback =
+      object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+          scheduleNetworkHandoff("Network available ($network)")
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+          val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+          val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+          val key = "${network}:${isWifi}:${isVpn}"
+          if (key != lastNetworkKey) {
+            lastNetworkKey = key
+            scheduleNetworkHandoff("Network changed (wifi=$isWifi, vpn=$isVpn)")
+          }
+        }
+
+        override fun onLost(network: Network) {
+          scheduleNetworkHandoff("Network lost ($network)")
+        }
+      }
+
+  fun connect(
+      homeHost: String,
+      awayHost: String,
+      port: Int,
+      token: String,
+      useTls: Boolean = false,
+  ) {
     savedHomeHost = cleanHost(homeHost)
     savedAwayHost = cleanHost(awayHost)
     savedPort = port
     savedToken = token.trim()
+    savedUseTls = useTls
     shouldStayConnected = true
     tryAwayNext = false
     reconnectJob?.cancel()
-    openSocket()
+    handoffJob?.cancel()
+    registerNetworkCallback()
+    probeAndOpenPreferredEndpoint()
   }
 
   fun disconnect() {
     shouldStayConnected = false
     reconnectJob?.cancel()
     reconnectJob = null
-    webSocket?.close(1000, "User disconnected")
+    handoffJob?.cancel()
+    handoffJob = null
+    unregisterNetworkCallback()
+    val old = webSocket
     webSocket = null
+    old?.close(1000, "User disconnected")
     _status.update {
       it.copy(state = ConnectionState.DISCONNECTED, activeEndpointLabel = "", lastError = null)
     }
+    IrisDiagnostics.log("Bridge", "Disconnected by user")
   }
 
   fun sendQuery(
@@ -247,6 +299,61 @@ class IrisBridgeClient(
     return ws.send(json.toString())
   }
 
+  private fun registerNetworkCallback() {
+    if (networkCallbackRegistered) return
+    runCatching {
+      connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+      networkCallbackRegistered = true
+      IrisDiagnostics.log("Network", "Registered NetworkCallback for instant Wi-Fi/5G handoff")
+    }
+  }
+
+  private fun unregisterNetworkCallback() {
+    if (!networkCallbackRegistered) return
+    runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
+    networkCallbackRegistered = false
+  }
+
+  private fun scheduleNetworkHandoff(reason: String) {
+    if (!shouldStayConnected) return
+    handoffJob?.cancel()
+    handoffJob =
+        scope.launch {
+          delay(400L)
+          if (!shouldStayConnected) return@launch
+          IrisDiagnostics.log("Network", "Re-probing bridge endpoint: $reason")
+          probeAndOpenPreferredEndpoint()
+        }
+  }
+
+  private fun probeAndOpenPreferredEndpoint() {
+    handoffJob?.cancel()
+    handoffJob =
+        scope.launch {
+          val activeNet = connectivityManager?.activeNetwork
+          val caps = activeNet?.let { connectivityManager?.getNetworkCapabilities(it) }
+          val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+          if (savedHomeHost.isNotEmpty() && savedAwayHost.isNotEmpty()) {
+            val homeOk = if (onWifi) tcpReachable(savedHomeHost, savedPort) else false
+            tryAwayNext = !homeOk && tcpReachable(savedAwayHost, savedPort)
+          } else {
+            tryAwayNext = savedHomeHost.isEmpty() && savedAwayHost.isNotEmpty()
+          }
+          openSocket()
+        }
+  }
+
+  private suspend fun tcpReachable(host: String, port: Int): Boolean =
+      withContext(Dispatchers.IO) {
+        runCatching {
+              Socket().use { s ->
+                s.connect(InetSocketAddress(host, port), 1_200)
+              }
+              true
+            }
+            .getOrDefault(false)
+      }
+
   private fun openSocket() {
     val useAway = tryAwayNext && savedAwayHost.isNotEmpty()
     val host = if (useAway) savedAwayHost else savedHomeHost.ifEmpty { savedAwayHost }
@@ -259,21 +366,28 @@ class IrisBridgeClient(
       return
     }
 
-    webSocket?.cancel()
+    val previous = webSocket
+    webSocket = null
+    previous?.cancel()
     _status.update { it.copy(state = ConnectionState.CONNECTING, activeEndpointLabel = label, lastError = null) }
 
-    val url = "ws://$host:$savedPort/ws"
+    val scheme = if (savedUseTls) "wss" else "ws"
+    val url = "$scheme://$host:$savedPort/ws"
+    IrisDiagnostics.log("Bridge", "Connecting to $url ($label)")
     val requestBuilder = Request.Builder().url(url)
     if (savedToken.isNotEmpty()) {
       requestBuilder.header("Authorization", "Bearer $savedToken")
     }
 
-    webSocket =
+    lateinit var createdSocket: WebSocket
+    createdSocket =
         client.newWebSocket(
             requestBuilder.build(),
             object : WebSocketListener() {
               override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (this@IrisBridgeClient.webSocket !== webSocket) return
                 Log.i(TAG, "Connected to $url ($label)")
+                IrisDiagnostics.log("Bridge", "Connected ($label: $host)")
                 _status.update {
                   it.copy(
                       state = ConnectionState.CONNECTED,
@@ -284,6 +398,7 @@ class IrisBridgeClient(
               }
 
               override fun onMessage(webSocket: WebSocket, text: String) {
+                if (this@IrisBridgeClient.webSocket !== webSocket) return
                 handleIncoming(text)
               }
 
@@ -292,15 +407,20 @@ class IrisBridgeClient(
               }
 
               override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (this@IrisBridgeClient.webSocket !== webSocket) return
+                IrisDiagnostics.log("Bridge", "Closed ($code $reason)")
                 handleDisconnect(null)
               }
 
               override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (this@IrisBridgeClient.webSocket !== webSocket) return
                 Log.w(TAG, "WebSocket failure ($url): ${t.message}")
+                IrisDiagnostics.log("Bridge", "Failure ($url): ${t.message}")
                 handleDisconnect(t.message ?: "Connection failed")
               }
             },
         )
+    webSocket = createdSocket
   }
 
   private fun handleIncoming(raw: String) {

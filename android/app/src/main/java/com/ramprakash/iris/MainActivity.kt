@@ -47,6 +47,11 @@ class MainActivity : ComponentActivity() {
     setContent { IrisAppRoot(viewModel = viewModel, activity = this) }
   }
 
+  override fun onResume() {
+    super.onResume()
+    viewModel.refreshSystemHealth()
+  }
+
   override fun onStart() {
     super.onStart()
     val perms = buildList {

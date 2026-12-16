@@ -4,6 +4,34 @@
 
 ---
 
+## Log Entry #29 — Module 5: Reliability, Security & True App-Closed Background Mode (M5.1 – M5.5)
+**Date:** 2026-12-16  
+**Trigger:** User requested starting **Module 5** to harden network handoffs, bridge TLS/interface security, on-device logs, Samsung One UI battery health, and app-closed background operation with a single master stock-mode toggle.
+
+### Changes Made
+- **M5.1 Instant Network Handoff (`IrisBridgeClient.kt`):**
+  - Added `ConnectivityManager.NetworkCallback` observing Wi-Fi <-> 5G/VPN transitions, immediately probing Home vs. Away TCP reachability and reconnecting WebSocket without waiting for a 20s ping timeout.
+- **M5.2 TLS (`wss://`) & Interface Binding (`bridge-server/security.mjs`, `server.mjs`, `.env.example`, `IrisScreen.kt`):**
+  - Enforced `IRIS_INTERFACE_MODE` (`auto-private` loopback + RFC1918 + Tailscale `100.64.0.0/10`, `tailscale-only`, or `all`) across HTTP & WebSocket connections.
+  - Added optional HTTPS/`wss://` support (`IRIS_TLS_CERT`, `IRIS_TLS_KEY`) plus `Use TLS (wss://)` switch in Android Setup.
+- **M5.3 On-Device Rolling Diagnostics Log (`IrisDiagnostics.kt`, `IrisScreen.kt`):**
+  - Added thread-safe ring buffer + rotating `256 KB` disk logs (`filesDir/logs/iris.log` / `iris.log.1`) with an expandable UI viewer, Clipboard copy, and system Share export.
+- **M5.4 Samsung One UI Battery & Permission Health (`SystemHealthHelper.kt`, `AndroidManifest.xml`, `MainActivity.kt`):**
+  - Added `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and an in-app Health Card checking Unrestricted battery, Microphone, Bluetooth Connect, and Notifications with 1-tap Samsung Settings shortcuts refreshed on `onResume()`.
+- **M5.5 App-Closed Background Runtime + Master Toggle (`IrisRuntime.kt`, `IrisApplication.kt`, `IrisForegroundService.kt`, `IrisTileService.kt`, `IrisViewModel.kt`):**
+  - Moved `WearablesManager`, `IrisBridgeClient`, and `IrisAudioController` lifecycle into `IrisRuntime` owned by `IrisApplication` (`onCleared()` in `IrisViewModel` no longer tears down glasses/bridge when swiped from Recents).
+  - Added single Master Switch (`Iris Active` vs `Stock Mode`) in header, `Stop (Stock Mode)` notification action in `IrisForegroundService`, and `IrisTileService` Samsung Quick Settings tile to immediately disconnect and restore normal glasses behavior.
+- Synchronized `README.md`, `docs/ARCHITECTURE.md`, and `docs/IDEAS_AND_ROADMAP.md`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Process-Scoped `IrisRuntime`** | Owned by `IrisApplication` + kept awake by `START_STICKY` `IrisForegroundService` | Owning SDK/WebSocket inside `IrisViewModel` | Swiping Iris from Recents calls `ViewModel.onCleared()`; decoupling runtime from UI lets glasses buttons, wake word, and bridge survive UI dismissal. |
+| **FGS Permission Guard** | Only call `startForegroundService(microphone\|connectedDevice)` after Mic + BT granted | Unconditional start in `Application.onCreate()` | Prevents Android 14+ `SecurityException` on cold launch before runtime permissions are granted. |
+| **Private-By-Default Interface Filter** | `auto-private` (`RFC1918 + Tailscale 100.64/10 + loopback`) + optional `wss://` | Unfiltered `0.0.0.0` bind | Blocks accidental public exposure on untrusted networks while letting Wi-Fi LAN and Tailscale connect seamlessly. |
+
+---
+
 ## Log Entry #28 — Opt-In Inference Guardrails & Project 1 / Project 2 Persona Boundary
 **Date:** 2026-12-16  
 **Trigger:** Architectural review of Module 4 cost exposure (`M4.1` direct audio, `M4.2` Gemini Live continuous video/audio, `M4.3` Cloud TTS value vs. Android TTS) and `M4.4` ownership once Project 2 (Personal AI Agent) is connected.

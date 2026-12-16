@@ -29,14 +29,19 @@ Iris (**Project 1**) is intentionally built as a decoupled **hardware I/O bridge
 
 | Component | Responsibility |
 |---|---|
-| `MainActivity.kt` | Requests Android runtime permissions (`BLUETOOTH_CONNECT`, `RECORD_AUDIO`, `POST_NOTIFICATIONS`) and handles `Wearables.RequestPermissionContract` for glasses camera access. |
+| `MainActivity.kt` | Requests Android runtime permissions (`BLUETOOTH_CONNECT`, `RECORD_AUDIO`, `POST_NOTIFICATIONS`), refreshes Samsung One UI health state on resume, and handles `Wearables.RequestPermissionContract` for glasses camera access. |
+| `runtime/IrisRuntime.kt` | Process-scoped singleton initialized by `IrisApplication` owning `WearablesManager`, `IrisBridgeClient`, `IrisAudioController`, and the single `masterEnabled` switch so Iris survives Recents swipe-close (`M5.5`). |
+| `service/IrisForegroundService.kt` | `START_STICKY` (`connectedDevice\|microphone`) foreground service with wake lock and a 1-tap `Stop (Stock Mode)` notification action (`M5.5`). |
+| `service/IrisTileService.kt` | Samsung Quick Settings tile (`Iris Glasses`) toggling `Active` vs `Stock Mode` from anywhere on the phone (`M5.5`). |
+| `service/SystemHealthHelper.kt` | Checks One UI Unrestricted battery status & permissions with 1-tap Settings shortcuts (`M5.4`). |
+| `diagnostics/IrisDiagnostics.kt` | Thread-safe in-memory ring buffer + `256 KB` rotating disk logs under `filesDir/logs/iris.log` (`M5.3`). |
 | `wearables/WearablesManager.kt` | Initializes Meta DAT `1.1.1`, tracks registration & device compatibility, provides `MockDeviceKit` toggle, runs `DeviceSession` -> `Camera` (`compressVideo = true`) on demand, fixes EXIF orientation, adaptively scales/compresses JPEG (`768px@70%` vs `1280px@85%`), runs continuous ~1fps Live video streaming (`I420 -> NV21 -> JPEG` with `capturePhoto` fallback), and auto-shuts down after 20s idle. |
 | `audio/IrisAudioController.kt` | Routes Bluetooth SCO when glasses are active, drives epoch/session-guarded direct-mic `SpeechRecognizer` (`Tap / Button`, `Hey Iris`, `Hands-Free`), plays glasses chimes, speaks via Android `TextToSpeech` or Cloud TTS `MediaPlayer` (`audio/wav`, `audio/mpeg`), and coordinates raw WAV (`M4.1`) & Live duplex (`M4.2`) modes. |
 | `audio/DirectAudioRecorder.kt` | Captures `16kHz` mono PCM audio with RMS silence auto-stop (`1.3s` tail) and encodes a standard RIFF WAV clip for Gemini multimodal audio input (`M4.1`). |
 | `audio/LiveDuplexAudioEngine.kt` | Full-duplex `16kHz` mic capture (with `AcousticEchoCanceler` + `NoiseSuppressor`) and streaming `24kHz` `AudioTrack` speaker playback with instant barge-in `flush()` (`M4.2`). |
 | `audio/LocalFastPath.kt` | Deterministic zero-token device command router handling `stop`, `repeat`, `time`, `date`, `battery`, `timer`, and `alarm` intents locally in ~1ms before WebSocket dispatch. |
-| `service/IrisForegroundService.kt` | Runs a `connectedDevice\|microphone` foreground service with partial wake lock so Iris stays alive when the Samsung S26 Ultra is locked in a pocket. |
-| `network/IrisBridgeClient.kt` | OkHttp WebSocket client with Home LAN + Away Tailscale host alternation, URL sanitization, Bearer token header, and auto-reconnect. |
+| `service/IrisForegroundService.kt` | Replaced above — see runtime/service entries. |
+| `network/IrisBridgeClient.kt` | OkHttp WebSocket client with Home LAN + Away Tailscale host alternation, `ConnectivityManager.NetworkCallback` TCP re-probe on Wi-Fi/5G handoff (`M5.1`), URL sanitization, optional `wss://` TLS (`M5.2`), and Bearer auth. |
 | `ui/IrisViewModel.kt` & `IrisScreen.kt` | Coordinates state flows, local fast-path interception, vision-keyword detection (`"this"`, `"look"`, `"read"`, etc.) + adaptive quality profile selection, settings persistence, and Jetpack Compose Material 3 UI with per-reply token/latency badges. |
 
 ## WebSocket Protocol (`v1`)
@@ -107,3 +112,9 @@ Auth Header: `Authorization: Bearer <token>`
 - **Gemini Live Duplex Streaming (`live.mjs` / `LiveDuplexAudioEngine.kt` / `WearablesManager.startLiveVideoLoop`):** Connects phone audio (`16kHz` PCM up / `24kHz` PCM down with AEC) and ~1fps glasses JPEG frames upstream to `gemini-2.5-flash-native-audio-latest` via `BidiGenerateContent`, streaming live captions and barge-in interrupts (`live_interrupted`).
 - **Pluggable Cloud TTS (`tts.mjs`):** Supports `gemini-3.8-flash-lite-tts` (`audio/wav` + automatic RIFF header wrapping for raw `audio/l16` fallback models) and optional ElevenLabs (`eleven_flash_v2_5`), played over A2DP stereo glasses speakers via `MediaPlayer`.
 - **Conversational Persona & Phrasing (`persona.mjs`):** Shared presets (`Natural Warm`, `Concise Direct`, `Witty Companion`, `Calm Coach`), speech pace control, voice choice (`Aoede`/`Kore`/`Puck`/`Fenrir`/`Charon`/`Leda`), and custom style prompt synchronized across both turn-based and Gemini Live sessions.
+
+## Module 5 Design Notes — Reliability, Security & App-Closed Mode
+- **Process-Scoped Runtime (`IrisRuntime.kt`):** Decouples wearable/audio/WebSocket lifetimes from `IrisViewModel.onCleared()`, allowing Iris to keep working after swiping the UI from Recents while providing one authoritative `masterEnabled` toggle (in-app switch, notification action, and Quick Settings tile) to return glasses cleanly to stock behavior.
+- **Instant Network Handoff (`IrisBridgeClient.kt`):** `ConnectivityManager.NetworkCallback` listens for transport switches (Wi-Fi <-> 5G/VPN), probes TCP reachability (`1.2s`) on Home vs. Away hosts, and immediately swaps WebSocket endpoints.
+- **TLS & Interface Guard (`bridge-server/security.mjs`):** Enforces `auto-private` (loopback + RFC1918 + Tailscale `100.64.0.0/10`) or `tailscale-only` IP filtering on both HTTP and WebSocket upgrades, and switches seamlessly to `https`/`wss://` when `IRIS_TLS_CERT` and `IRIS_TLS_KEY` are configured.
+- **One UI Health & Rotating Logs (`SystemHealthHelper.kt`, `IrisDiagnostics.kt`):** Surfaces Unrestricted battery status with 1-tap Android Settings launch and maintains dual-file `256 KB` rotating logs exportable via clipboard or system Share sheet.

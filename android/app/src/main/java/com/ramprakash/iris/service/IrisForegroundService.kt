@@ -13,12 +13,15 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.ramprakash.iris.IrisApplication
 import com.ramprakash.iris.MainActivity
 import com.ramprakash.iris.R
+import com.ramprakash.iris.diagnostics.IrisDiagnostics
 
 /**
- * Foreground service that keeps the glasses session, wake-word / speech listener, and WebSocket
- * bridge alive when the Samsung S26 Ultra screen is locked in a pocket.
+ * Foreground service keeping the glasses session, wake-word / speech listener, and WebSocket
+ * bridge alive across screen lock AND when MainActivity is swiped from Recents (Module 5 M5.5).
+ * Includes a 1-tap Stop action returning glasses immediately to stock behavior.
  */
 class IrisForegroundService : Service() {
 
@@ -29,13 +32,19 @@ class IrisForegroundService : Service() {
     private const val WAKELOCK_TAG = "Iris::BridgeWakeLock"
     private const val WAKELOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L
     private const val ACTION_STOP = "com.ramprakash.iris.service.STOP"
+    private const val ACTION_DISABLE_MASTER = "com.ramprakash.iris.service.DISABLE_MASTER"
 
-    fun start(context: Context) {
+    fun start(context: Context): Boolean {
       val intent =
           Intent(context, IrisForegroundService::class.java).apply {
             `package` = context.packageName
           }
-      context.startForegroundService(intent)
+      return runCatching {
+            context.startForegroundService(intent)
+            true
+          }
+          .onFailure { e -> IrisDiagnostics.log("Service", "FGS start blocked: ${e.message}") }
+          .getOrDefault(false)
     }
 
     fun stop(context: Context) {
@@ -44,7 +53,7 @@ class IrisForegroundService : Service() {
             `package` = context.packageName
             action = ACTION_STOP
           }
-      context.startForegroundService(intent)
+      runCatching { context.stopService(intent) }
     }
   }
 
@@ -58,6 +67,12 @@ class IrisForegroundService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == ACTION_DISABLE_MASTER) {
+      (applicationContext as? IrisApplication)?.runtime?.setMasterActive(false)
+      stopSelfCleanly()
+      return START_NOT_STICKY
+    }
+
     val serviceType =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
           ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
@@ -70,24 +85,34 @@ class IrisForegroundService : Service() {
       startForeground(NOTIFICATION_ID, createNotification(), serviceType)
     } catch (e: Exception) {
       Log.e(TAG, "Failed to start foreground service", e)
+      IrisDiagnostics.log("Service", "startForeground failed: ${e.message}")
       stopSelf()
       return START_NOT_STICKY
     }
 
     if (intent?.action == ACTION_STOP) {
-      releaseWakeLock()
-      stopForeground(STOP_FOREGROUND_REMOVE)
-      stopSelf()
+      stopSelfCleanly()
       return START_NOT_STICKY
     }
 
+    (applicationContext as? IrisApplication)?.runtime?.setServiceRunningState(true)
     acquireWakeLock()
+    IrisDiagnostics.log("Service", "Foreground runtime active (START_STICKY)")
     return START_STICKY
   }
 
   override fun onDestroy() {
     releaseWakeLock()
+    (applicationContext as? IrisApplication)?.runtime?.setServiceRunningState(false)
+    IrisDiagnostics.log("Service", "Foreground service destroyed")
     super.onDestroy()
+  }
+
+  private fun stopSelfCleanly() {
+    releaseWakeLock()
+    (applicationContext as? IrisApplication)?.runtime?.setServiceRunningState(false)
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
   }
 
   private fun createNotificationChannel() {
@@ -115,11 +140,23 @@ class IrisForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
+    val stopMasterIntent =
+        PendingIntent.getService(
+            this,
+            2,
+            Intent(this, IrisForegroundService::class.java).apply {
+              `package` = packageName
+              action = ACTION_DISABLE_MASTER
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
     return NotificationCompat.Builder(this, CHANNEL_ID)
         .setContentTitle(getString(R.string.app_name))
-        .setContentText("Iris bridge active for Ray-Ban Meta")
+        .setContentText("Iris active in background for Ray-Ban Meta")
         .setSmallIcon(android.R.drawable.ic_btn_speak_now)
         .setContentIntent(openIntent)
+        .addAction(android.R.drawable.ic_media_pause, "Stop (Stock Mode)", stopMasterIntent)
         .setOngoing(true)
         .setSilent(true)
         .build()

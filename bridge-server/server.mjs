@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { WebSocketServer } from "ws";
@@ -12,6 +11,7 @@ import {
   tryLiveWeatherFastPath,
 } from "./optimizer.mjs";
 import { GeminiLiveSession } from "./live.mjs";
+import { createBridgeServer, isAllowedClientIp, resolveBindHost } from "./security.mjs";
 import { buildPersonaSystemPrompt } from "./persona.mjs";
 import { TelemetryStore } from "./telemetry.mjs";
 import { synthesizeSpeech } from "./tts.mjs";
@@ -31,6 +31,10 @@ const MAX_OUT_LITE = Number(process.env.IRIS_MAX_OUTPUT_TOKENS_LITE || 140);
 const MAX_OUT_SMART = Number(process.env.IRIS_MAX_OUTPUT_TOKENS_SMART || 360);
 const PROFILE_PATH = path.resolve(process.env.IRIS_PROFILE_PATH || "profile.txt");
 const CACHE_ENABLED = process.env.IRIS_CONTEXT_CACHE !== "false";
+const INTERFACE_MODE = (process.env.IRIS_INTERFACE_MODE || "auto-private").trim();
+const BIND_HOST = resolveBindHost(process.env.IRIS_BIND_HOST || "", INTERFACE_MODE);
+const TLS_CERT_PATH = (process.env.IRIS_TLS_CERT || "").trim();
+const TLS_KEY_PATH = (process.env.IRIS_TLS_KEY || "").trim();
 const TOKEN = resolveToken();
 
 const SYSTEM_PROMPT =
@@ -57,35 +61,46 @@ function telemetryExtras() {
   };
 }
 
-const server = http.createServer((req, res) => {
-  if (req.url === "/health") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        ok: true,
-        model: GEMINI_LITE_MODEL,
-        smartModel: GEMINI_SMART_MODEL,
-      }),
-    );
-    return;
-  }
-  if (req.url === "/api/telemetry") {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(telemetry.getSnapshot(telemetryExtras())));
-    return;
-  }
-  if (req.url === "/" || req.url === "/dashboard") {
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(telemetry.renderDashboardHtml(telemetryExtras()));
-    return;
-  }
-  res.writeHead(404);
-  res.end("Not found");
+const { server, tlsEnabled } = createBridgeServer({
+  tlsCertPath: TLS_CERT_PATH,
+  tlsKeyPath: TLS_KEY_PATH,
+  interfaceMode: INTERFACE_MODE,
+  requestListener: (req, res) => {
+    if (req.url === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          model: GEMINI_LITE_MODEL,
+          smartModel: GEMINI_SMART_MODEL,
+          tlsEnabled,
+          interfaceMode: INTERFACE_MODE,
+        }),
+      );
+      return;
+    }
+    if (req.url === "/api/telemetry") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(telemetry.getSnapshot(telemetryExtras())));
+      return;
+    }
+    if (req.url === "/" || req.url === "/dashboard") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(telemetry.renderDashboardHtml(telemetryExtras()));
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  },
 });
 
 const wss = new WebSocketServer({ server, path: "/ws" });
 
 wss.on("connection", (ws, req) => {
+  if (!isAllowedClientIp(req.socket.remoteAddress, INTERFACE_MODE)) {
+    ws.close(1008, "Interface policy rejects remote IP");
+    return;
+  }
   const authHeader = req.headers.authorization || "";
   const provided = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
 
@@ -333,14 +348,17 @@ wss.on("connection", (ws, req) => {
   });
 });
 
-server.listen(PORT, "0.0.0.0", () => {
+server.listen(PORT, BIND_HOST, () => {
   const ips = getLanIps();
+  const scheme = tlsEnabled ? "https" : "http";
+  const wsScheme = tlsEnabled ? "wss" : "ws";
   console.log("========================================");
   console.log("  IRIS — Optimized Gemini Bridge Running");
   console.log("========================================");
   console.log(`Lite  : ${GEMINI_LITE_MODEL} (max ${MAX_OUT_LITE} tok)`);
   console.log(`Smart : ${GEMINI_SMART_MODEL} (max ${MAX_OUT_SMART} tok)`);
-  console.log(`Dash  : http://localhost:${PORT}/`);
+  console.log(`Bind  : ${BIND_HOST}:${PORT} (${INTERFACE_MODE}, ${wsScheme}://)`);
+  console.log(`Dash  : ${scheme}://localhost:${PORT}/`);
   console.log(`LAN IP: ${ips.join(", ") || "localhost"}`);
   console.log(`Token : ${TOKEN}`);
   if (!GEMINI_API_KEY || GEMINI_API_KEY === "your_gemini_api_key_here") {
