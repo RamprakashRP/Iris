@@ -4,6 +4,24 @@
 
 ---
 
+## Log Entry #36 — Refine 3D Studio Camera Framing, Bust Proportions, and Case-Clearance Choreography
+**Date:** 2026-12-16  
+**Trigger:** Visual screenshot inspection on S26 Ultra showed the charging case & side temples zoomed too closely (`z = 5.15`), temples clipping slightly outside head ears, and the metallic bust sphere overpowering the glasses.
+
+### Changes Made
+- **`glasses_stage.html`:**
+  - Pulled studio camera back (`fov = 30°`, `position = (2.25, 1.38, 7.65)`) and scaled the leather charging case to `0.82` (`dockY = -0.92`, tucked scale `0.62`) so the closed/open case, folded glasses, full 360° turn, and wearing bust all fit comfortably inside the card margins without cropping or looking oversized.
+  - Resculpted the mannequin bust in matte slate charcoal (`0x253042`, `roughness: 0.90`) with slimmer facial silhouette (`0.78 x 1.08 x 0.92`), brow/orbit/cheekbone planes, contoured nose bridge at `z ≈ -0.02`, recessed chin, ears raised to `y = 0.21` beneath the temple bends, and open beveled shoulder plinth stopping cleanly at `y = -1.765` above the `y = -1.78` floor (eliminating shoulder-floor WebGL z-fighting).
+  - Tailored `Wearing` placement (`wearY = 0.22`, `wearZ = 0.06`, `glassesScale = 0.77`) so the Wayfarer bridge sits directly on the nose and both side temples pass naturally over the ears.
+  - Staged case lid opening (`caseT 0.02..0.32`), clean lift above the cradle (`0.15..0.80`), `360°` spin (`0.20..0.92`), and temple folding (`0.18..0.85`) without intersecting the case lid, verified visually on Samsung S26 Ultra (`screencap`).
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Matte Bust + Pulled-Back Studio Camera** | Matte slate sculptural bust (`roughness: 0.90`, open plinth above floor) + `z = 7.65` framing + `0.82x` case | Glossy egg sphere at `z = 5.15` + coplanar shoulder cap at `y = -1.72` | Eliminates WebGL z-fighting on the base, seats Wayfarer bridge & temples anatomically onto nose/ears, keeps piano-black frames as hero, and prevents case over-zoom. |
+
+---
+
 ## Log Entry #35 — Fix Blank WebView 3D Viewport (`NaN` Camera Aspect / Hardware Layer) & Studio Lighting Contrast
 **Date:** 2026-12-16  
 **Trigger:** Three.js stage appeared blank on S26 Ultra; Chromium logs confirmed Three.js loaded, exposing a `0x0` initial `AndroidView(WebView)` layout causing `camera.aspect = NaN` plus missing `MATCH_PARENT` LayoutParams and dark-on-dark frame contrast.

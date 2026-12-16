@@ -10,7 +10,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: radial-gradient(circle at 50% 42%, #111b2e 0%, #06090f 75%);
+      background: radial-gradient(circle at 50% 45%, #111b2e 0%, #06090f 78%);
       touch-action: pan-y;
     }
     canvas {
@@ -25,8 +25,8 @@
     import * as THREE from './three.module.js';
 
     const state = {
-      targetStage: 0,      // 0 = in case, 1 = removed/floating, 2 = wearing on bust
-      progress: 0,         // continuous smoothed 0..2
+      targetStage: 0,      // 0 = in case, 1 = out/unworn, 2 = wearing on bust
+      progress: 0,
       cameraActive: false,
       audioLevel: 0,
       speaking: false,
@@ -45,17 +45,18 @@
     const initH = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 240);
     renderer.setSize(initW, initH, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.35;
+    renderer.toneMappingExposure = 1.28;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     document.body.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x060a12, 0.045);
+    scene.fog = new THREE.FogExp2(0x060a12, 0.036);
 
-    const camera = new THREE.PerspectiveCamera(35, initW / initH, 0.1, 40);
-    camera.position.set(1.35, 0.62, 5.15);
-    camera.lookAt(0, -0.08, -0.25);
+    // Pulled back FOV/distance so case, glasses sides, and bust fit cleanly with studio margins
+    const camera = new THREE.PerspectiveCamera(30, initW / initH, 0.1, 45);
+    camera.position.set(2.25, 1.38, 7.65);
+    camera.lookAt(0, -0.20, -0.40);
 
     function syncViewport() {
       const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || renderer.domElement.clientWidth);
@@ -70,7 +71,6 @@
       new ResizeObserver(() => syncViewport()).observe(document.body);
     }
 
-    // Procedural Studio Softbox Environment (for authentic glossy Ray-Ban acetate reflections)
     function buildStudioEnv() {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
@@ -79,26 +79,22 @@
       const stripMat = (color, intensity) =>
         new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) });
 
-      // Overhead softbox
-      const topPanel = new THREE.Mesh(new THREE.PlaneGeometry(14, 7), stripMat(0xffffff, 3.6));
+      const topPanel = new THREE.Mesh(new THREE.PlaneGeometry(14, 7), stripMat(0xffffff, 3.4));
       topPanel.position.set(0, 6.5, 1.5);
       topPanel.rotation.x = Math.PI / 2;
       envScene.add(topPanel);
 
-      // Key light strip (upper-left)
-      const keyPanel = new THREE.Mesh(new THREE.PlaneGeometry(6, 9), stripMat(0xe0f2fe, 3.2));
+      const keyPanel = new THREE.Mesh(new THREE.PlaneGeometry(6, 9), stripMat(0xe0f2fe, 3.0));
       keyPanel.position.set(-5.5, 2.2, 4.5);
       keyPanel.lookAt(0, 0, 0);
       envScene.add(keyPanel);
 
-      // Cool rim strip (right-rear)
-      const rimPanel = new THREE.Mesh(new THREE.PlaneGeometry(5, 8), stripMat(0x38bdf8, 2.8));
+      const rimPanel = new THREE.Mesh(new THREE.PlaneGeometry(5, 8), stripMat(0x38bdf8, 2.6));
       rimPanel.position.set(6.0, 2.0, -3.5);
       rimPanel.lookAt(0, 0, 0);
       envScene.add(rimPanel);
 
-      // Subtle warm leather fill
-      const fillPanel = new THREE.Mesh(new THREE.PlaneGeometry(8, 4), stripMat(0xfde68a, 0.75));
+      const fillPanel = new THREE.Mesh(new THREE.PlaneGeometry(8, 4), stripMat(0xfde68a, 0.7));
       fillPanel.position.set(2.5, -4.5, 4.0);
       fillPanel.lookAt(0, 0, 0);
       envScene.add(fillPanel);
@@ -110,68 +106,65 @@
 
     scene.environment = buildStudioEnv();
 
-    // Three-point Studio Lights
     const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.65);
     scene.add(hemi);
 
     const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
-    keyLight.position.set(-3.5, 5.2, 4.5);
+    keyLight.position.set(-3.2, 5.4, 5.0);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.bias = -0.0006;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.55);
-    rimLight.position.set(4.2, 2.5, -4.0);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.7);
+    rimLight.position.set(4.5, 2.4, -4.2);
     scene.add(rimLight);
 
-    const warmFill = new THREE.PointLight(0xf59e0b, 0.9, 10);
-    warmFill.position.set(0, -1.0, 2.2);
+    const warmFill = new THREE.PointLight(0xf59e0b, 0.85, 11);
+    warmFill.position.set(0, -1.0, 2.6);
     scene.add(warmFill);
 
-    // Subtle dark reflective studio pedestal floor
     const floorMat = new THREE.MeshStandardMaterial({
       color: 0x070a11,
-      roughness: 0.42,
-      metalness: 0.15,
+      roughness: 0.48,
+      metalness: 0.12,
     });
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(6.5, 64), floorMat);
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(7.2, 64), floorMat);
     floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1.72;
+    floor.position.y = -1.78;
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Pedestal ambient accent ring
-    const ringGeo = new THREE.RingGeometry(1.42, 1.46, 72);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.2,
-      side: THREE.DoubleSide,
-    });
-    const pedestalRing = new THREE.Mesh(ringGeo, ringMat);
+    const pedestalRing = new THREE.Mesh(
+      new THREE.RingGeometry(1.62, 1.66, 72),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.22,
+        side: THREE.DoubleSide,
+      }),
+    );
     pedestalRing.rotation.x = -Math.PI / 2;
-    pedestalRing.position.set(0, -1.71, -0.35);
+    pedestalRing.position.set(0, -1.76, -0.40);
     scene.add(pedestalRing);
 
-    // Shared PBR Materials
     const acetateMat = new THREE.MeshPhysicalMaterial({
-      color: 0x1b222c,
-      roughness: 0.14,
-      metalness: 0.1,
+      color: 0x181f29,
+      roughness: 0.13,
+      metalness: 0.08,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
-      envMapIntensity: 2.2,
+      envMapIntensity: 2.3,
     });
 
     const lensMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0b222b,
+      color: 0x081e26,
       roughness: 0.04,
-      metalness: 0.15,
+      metalness: 0.14,
       clearcoat: 1.0,
       clearcoatRoughness: 0.03,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.88,
       envMapIntensity: 2.3,
     });
 
@@ -179,13 +172,13 @@
       color: 0xdbe2ea,
       metalness: 0.96,
       roughness: 0.14,
-      envMapIntensity: 1.5,
+      envMapIntensity: 1.6,
     });
 
     const camLedMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       emissive: 0x38bdf8,
-      emissiveIntensity: 0.15,
+      emissiveIntensity: 0.2,
       roughness: 0.2,
     });
 
@@ -196,45 +189,43 @@
       roughness: 0.2,
     });
 
-    // Build Authentic 3D Ray-Ban Meta Wayfarers with Articulated Left/Right Hinge Pivots
     function buildWayfarerGlasses() {
       const root = new THREE.Group();
 
-      // Wayfarer Front Frame contour with beveled lens openings
       const frameShape = new THREE.Shape();
-      frameShape.moveTo(-1.38, 0.36);
-      frameShape.quadraticCurveTo(-1.42, 0.45, -1.24, 0.48);
-      frameShape.lineTo(-0.34, 0.42);
-      frameShape.quadraticCurveTo(-0.14, 0.40, -0.10, 0.25);
-      frameShape.quadraticCurveTo(0.0, 0.32, 0.10, 0.25);
-      frameShape.quadraticCurveTo(0.14, 0.40, 0.34, 0.42);
-      frameShape.lineTo(1.24, 0.48);
-      frameShape.quadraticCurveTo(1.42, 0.45, 1.38, 0.36);
-      frameShape.lineTo(1.27, -0.22);
-      frameShape.bezierCurveTo(1.20, -0.52, 0.90, -0.56, 0.46, -0.52);
-      frameShape.bezierCurveTo(0.24, -0.49, 0.17, -0.22, 0.13, 0.04);
-      frameShape.quadraticCurveTo(0.0, 0.14, -0.13, 0.04);
-      frameShape.bezierCurveTo(-0.17, -0.22, -0.24, -0.49, -0.46, -0.52);
-      frameShape.bezierCurveTo(-0.90, -0.56, -1.20, -0.52, -1.27, -0.22);
+      frameShape.moveTo(-1.32, 0.34);
+      frameShape.quadraticCurveTo(-1.36, 0.43, -1.18, 0.46);
+      frameShape.lineTo(-0.33, 0.40);
+      frameShape.quadraticCurveTo(-0.14, 0.38, -0.09, 0.23);
+      frameShape.quadraticCurveTo(0.0, 0.30, 0.09, 0.23);
+      frameShape.quadraticCurveTo(0.14, 0.38, 0.33, 0.40);
+      frameShape.lineTo(1.18, 0.46);
+      frameShape.quadraticCurveTo(1.36, 0.43, 1.32, 0.34);
+      frameShape.lineTo(1.21, -0.21);
+      frameShape.bezierCurveTo(1.14, -0.49, 0.86, -0.53, 0.44, -0.49);
+      frameShape.bezierCurveTo(0.23, -0.46, 0.16, -0.20, 0.12, 0.05);
+      frameShape.quadraticCurveTo(0.0, 0.14, -0.12, 0.05);
+      frameShape.bezierCurveTo(-0.16, -0.20, -0.23, -0.46, -0.44, -0.49);
+      frameShape.bezierCurveTo(-0.86, -0.53, -1.14, -0.49, -1.21, -0.21);
       frameShape.closePath();
 
       function makeLensHole(sign) {
         const p = new THREE.Path();
-        const innerX = 0.22 * sign;
-        const outerX = 1.15 * sign;
+        const innerX = 0.21 * sign;
+        const outerX = 1.10 * sign;
         const midX = (innerX + outerX) * 0.5;
         if (sign < 0) {
-          p.moveTo(outerX, 0.33);
-          p.lineTo(innerX, 0.26);
-          p.quadraticCurveTo(0.23 * sign, -0.26, 0.46 * sign, -0.37);
-          p.bezierCurveTo(midX, -0.41, 1.07 * sign, -0.39, 1.13 * sign, -0.14);
+          p.moveTo(outerX, 0.31);
+          p.lineTo(innerX, 0.24);
+          p.quadraticCurveTo(0.22 * sign, -0.24, 0.44 * sign, -0.35);
+          p.bezierCurveTo(midX, -0.39, 1.02 * sign, -0.37, 1.08 * sign, -0.13);
           p.closePath();
         } else {
-          p.moveTo(innerX, 0.26);
-          p.lineTo(outerX, 0.33);
-          p.lineTo(1.13 * sign, -0.14);
-          p.bezierCurveTo(1.07 * sign, -0.39, midX, -0.41, 0.46 * sign, -0.37);
-          p.quadraticCurveTo(0.23 * sign, -0.26, innerX, 0.26);
+          p.moveTo(innerX, 0.24);
+          p.lineTo(outerX, 0.31);
+          p.lineTo(1.08 * sign, -0.13);
+          p.bezierCurveTo(1.02 * sign, -0.37, midX, -0.39, 0.44 * sign, -0.35);
+          p.quadraticCurveTo(0.22 * sign, -0.24, innerX, 0.24);
           p.closePath();
         }
         return p;
@@ -243,10 +234,10 @@
       frameShape.holes.push(makeLensHole(1));
 
       const frameGeo = new THREE.ExtrudeGeometry(frameShape, {
-        depth: 0.09,
+        depth: 0.085,
         bevelEnabled: true,
-        bevelThickness: 0.032,
-        bevelSize: 0.025,
+        bevelThickness: 0.03,
+        bevelSize: 0.022,
         bevelSegments: 5,
         curveSegments: 24,
       });
@@ -255,110 +246,95 @@
       frameMesh.castShadow = true;
       root.add(frameMesh);
 
-      // Left & Right Polarized Lenses
       for (const sign of [-1, 1]) {
         const lShape = new THREE.Shape();
-        const innerX = 0.21 * sign;
-        const outerX = 1.16 * sign;
+        const innerX = 0.20 * sign;
+        const outerX = 1.11 * sign;
         const midX = (innerX + outerX) * 0.5;
         if (sign > 0) {
-          lShape.moveTo(outerX, 0.34);
-          lShape.lineTo(innerX, 0.27);
-          lShape.quadraticCurveTo(0.22 * sign, -0.27, 0.46 * sign, -0.38);
-          lShape.bezierCurveTo(midX, -0.42, 1.08 * sign, -0.40, 1.14 * sign, -0.14);
+          lShape.moveTo(outerX, 0.32);
+          lShape.lineTo(innerX, 0.25);
+          lShape.quadraticCurveTo(0.21 * sign, -0.25, 0.44 * sign, -0.36);
+          lShape.bezierCurveTo(midX, -0.40, 1.03 * sign, -0.38, 1.09 * sign, -0.13);
           lShape.closePath();
         } else {
-          lShape.moveTo(innerX, 0.27);
-          lShape.lineTo(outerX, 0.34);
-          lShape.lineTo(1.14 * sign, -0.14);
-          lShape.bezierCurveTo(1.08 * sign, -0.40, midX, -0.42, 0.46 * sign, -0.38);
-          lShape.quadraticCurveTo(0.22 * sign, -0.27, innerX, 0.27);
+          lShape.moveTo(innerX, 0.25);
+          lShape.lineTo(outerX, 0.32);
+          lShape.lineTo(1.09 * sign, -0.13);
+          lShape.bezierCurveTo(1.03 * sign, -0.38, midX, -0.40, 0.44 * sign, -0.36);
+          lShape.quadraticCurveTo(0.21 * sign, -0.25, innerX, 0.25);
           lShape.closePath();
         }
         const lGeo = new THREE.ExtrudeGeometry(lShape, {
-          depth: 0.028,
+          depth: 0.026,
           bevelEnabled: true,
-          bevelThickness: 0.01,
-          bevelSize: 0.008,
+          bevelThickness: 0.008,
+          bevelSize: 0.006,
           bevelSegments: 2,
           curveSegments: 20,
         });
         const lMesh = new THREE.Mesh(lGeo, lensMat);
-        lMesh.position.set(0, 0.02, -0.015);
+        lMesh.position.set(0, 0.015, -0.014);
         root.add(lMesh);
       }
 
-      // Signature Silver Ray-Ban Dual Rivet Pins + Camera Bezel (Left) + Privacy LED (Right)
-      const camHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.05, 28), chromeMat);
+      const camHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.088, 0.05, 28), chromeMat);
       camHousing.rotation.x = Math.PI / 2;
-      camHousing.position.set(-1.24, 0.33, 0.07);
+      camHousing.position.set(-1.18, 0.31, 0.068);
       root.add(camHousing);
 
-      const camGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.055, 24), camLedMat);
+      const camGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.055, 24), camLedMat);
       camGlass.rotation.x = Math.PI / 2;
-      camGlass.position.set(-1.24, 0.33, 0.072);
+      camGlass.position.set(-1.18, 0.31, 0.07);
       root.add(camGlass);
 
-      const ledHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.084, 0.05, 28), chromeMat);
+      const ledHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.08, 0.05, 28), chromeMat);
       ledHousing.rotation.x = Math.PI / 2;
-      ledHousing.position.set(1.24, 0.33, 0.07);
+      ledHousing.position.set(1.18, 0.31, 0.068);
       root.add(ledHousing);
 
-      const ledCore = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.054, 24), statusLedMat);
+      const ledCore = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.054, 24), statusLedMat);
       ledCore.rotation.x = Math.PI / 2;
-      ledCore.position.set(1.24, 0.33, 0.072);
+      ledCore.position.set(1.18, 0.31, 0.07);
       root.add(ledCore);
 
-      // Articulated Left & Right Meta Temples (Side Arms with Touchbar + Curved Ear Tips)
       function buildTemple(isLeft) {
         const sign = isLeft ? -1 : 1;
         const pivot = new THREE.Group();
-        // Slight vertical/depth stagger at hinge so folded arms nest behind lenses cleanly without z-fighting
-        pivot.position.set(1.33 * sign, isLeft ? 0.25 : 0.23, isLeft ? -0.05 : -0.14);
+        pivot.position.set(1.27 * sign, isLeft ? 0.23 : 0.21, isLeft ? -0.05 : -0.14);
 
-        // Side profile drawn in (z-along -> X, y-height -> Y), extruded along arm thickness
         const armProfile = new THREE.Shape();
-        armProfile.moveTo(0, 0.13);
-        armProfile.lineTo(1.25, 0.09);
-        armProfile.quadraticCurveTo(1.62, 0.07, 1.78, -0.18);
-        armProfile.lineTo(1.92, -0.44);
-        armProfile.quadraticCurveTo(1.96, -0.52, 1.85, -0.52);
-        armProfile.lineTo(1.70, -0.26);
-        armProfile.quadraticCurveTo(1.56, -0.05, 1.24, -0.05);
-        armProfile.lineTo(0, -0.11);
+        armProfile.moveTo(0, 0.12);
+        armProfile.lineTo(1.22, 0.08);
+        armProfile.quadraticCurveTo(1.54, 0.06, 1.66, -0.16);
+        armProfile.lineTo(1.78, -0.38);
+        armProfile.quadraticCurveTo(1.82, -0.45, 1.72, -0.45);
+        armProfile.lineTo(1.59, -0.22);
+        armProfile.quadraticCurveTo(1.48, -0.04, 1.20, -0.05);
+        armProfile.lineTo(0, -0.10);
         armProfile.closePath();
 
         const armGeo = new THREE.ExtrudeGeometry(armProfile, {
-          depth: 0.068,
+          depth: 0.062,
           bevelEnabled: true,
-          bevelThickness: 0.022,
-          bevelSize: 0.018,
+          bevelThickness: 0.02,
+          bevelSize: 0.016,
           bevelSegments: 4,
           curveSegments: 16,
         });
-        armGeo.translate(0, 0, -0.034);
+        armGeo.translate(0, 0, -0.031);
         const armMesh = new THREE.Mesh(armGeo, acetateMat);
-        // Rotate arm profile so +X of profile points along -Z backward into depth
         armMesh.rotation.y = Math.PI / 2;
         armMesh.castShadow = true;
         pivot.add(armMesh);
 
-        // Chrome hinge barrel + Meta temple signature silver accent stripe on outer side
-        const hingeCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.18, 16), chromeMat);
+        const hingeCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.16, 16), chromeMat);
         hingeCyl.position.set(-0.02 * sign, 0.0, 0.0);
         pivot.add(hingeCyl);
 
-        const templeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.048, 0.42), chromeMat);
-        templeStripe.position.set(0.058 * sign, 0.015, -0.34);
+        const templeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.044, 0.38), chromeMat);
+        templeStripe.position.set(0.052 * sign, 0.012, -0.32);
         pivot.add(templeStripe);
-
-        // Subtle speaker grille slot under arm
-        const grille = new THREE.Mesh(
-          new THREE.BoxGeometry(0.042, 0.015, 0.22),
-          new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }),
-        );
-        grille.position.set(0, -0.095, -0.65);
-        pivot.add(grille);
 
         root.add(pivot);
         return pivot;
@@ -370,7 +346,6 @@
       return { root, leftArmPivot, rightArmPivot };
     }
 
-    // Build Sculpted Pebble-Leather Ray-Ban Meta Charging Case with Hinged Upper Lid
     function buildChargingCase() {
       const group = new THREE.Group();
 
@@ -413,12 +388,11 @@
         return s;
       }
 
-      // Lower leather shell
-      const baseGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(3.25, 1.52, 0.42), {
-        depth: 0.56,
+      const baseGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(2.95, 1.38, 0.38), {
+        depth: 0.50,
         bevelEnabled: true,
-        bevelThickness: 0.14,
-        bevelSize: 0.12,
+        bevelThickness: 0.12,
+        bevelSize: 0.10,
         bevelSegments: 5,
       });
       baseGeo.rotateX(Math.PI / 2);
@@ -428,8 +402,7 @@
       baseMesh.receiveShadow = true;
       group.add(baseMesh);
 
-      // Dark interior velvet cradle plate
-      const cradleGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(2.96, 1.24, 0.34), {
+      const cradleGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(2.68, 1.12, 0.30), {
         depth: 0.08,
         bevelEnabled: false,
       });
@@ -438,120 +411,144 @@
       cradleMesh.position.y = -0.12;
       group.add(cradleMesh);
 
-      // Center brass/chrome Meta charging bridge inside cradle
-      const chargeBridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.26), chromeMat);
-      chargeBridge.position.set(0, -0.06, 0.24);
+      const chargeBridge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.22), chromeMat);
+      chargeBridge.position.set(0, -0.06, 0.22);
       group.add(chargeBridge);
 
-      // Hinged Upper Lid Group pivoted at back edge
       const lidPivot = new THREE.Group();
-      lidPivot.position.set(0, -0.16, -0.78);
+      lidPivot.position.set(0, -0.16, -0.70);
 
-      const lidGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(3.26, 1.54, 0.42), {
-        depth: 0.38,
+      const lidGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(2.96, 1.40, 0.38), {
+        depth: 0.34,
         bevelEnabled: true,
-        bevelThickness: 0.14,
-        bevelSize: 0.12,
+        bevelThickness: 0.12,
+        bevelSize: 0.10,
         bevelSegments: 5,
       });
       lidGeo.rotateX(Math.PI / 2);
       const lidMesh = new THREE.Mesh(lidGeo, leatherMat);
-      lidMesh.position.set(0, 0.48, 0.78);
+      lidMesh.position.set(0, 0.44, 0.70);
       lidMesh.castShadow = true;
       lidPivot.add(lidMesh);
 
-      // Front metallic Ray-Ban button clasp + glowing LED pill on lid front
-      const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 24), chromeMat);
+      const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.04, 24), chromeMat);
       clasp.rotation.x = Math.PI / 2;
-      clasp.position.set(0, 0.08, 1.65);
+      clasp.position.set(0, 0.06, 1.49);
       lidPivot.add(clasp);
 
-      const ledPill = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.048, 20), caseLedMat);
+      const ledPill = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.046, 20), caseLedMat);
       ledPill.rotation.x = Math.PI / 2;
-      ledPill.position.set(0, 0.08, 1.652);
+      ledPill.position.set(0, 0.06, 1.492);
       lidPivot.add(ledPill);
 
       group.add(lidPivot);
       return { group, lidPivot, caseLedMat };
     }
 
-    // Build Sculpted Matte-Obsidian Industrial Design Human Head Bust (Real 3D anatomy, zero cartoon)
+    /**
+     * Sculptural matte architectural mannequin bust aligned snugly behind the Wayfarer bridge:
+     * cranium & jawline planes are contoured cleanly, eye sockets recede slightly, ears sit right
+     * below the temple bends, and the plinth collar stops cleanly above the floor (zero z-fighting).
+     */
     function buildStudioBust() {
       const bustGroup = new THREE.Group();
-      const bustMat = new THREE.MeshPhysicalMaterial({
-        color: 0x2c384d,
-        roughness: 0.45,
-        metalness: 0.16,
-        clearcoat: 0.22,
-        clearcoatRoughness: 0.38,
-        envMapIntensity: 1.4,
+      const bustMat = new THREE.MeshStandardMaterial({
+        color: 0x253042,
+        roughness: 0.90,
+        metalness: 0.04,
+        envMapIntensity: 0.42,
         transparent: true,
         opacity: 0,
       });
 
-      // Subdivided sphere sculpted parametrically into cranial crown, brow ridge, nose bridge, jaw, & cheekbones
       const headGeo = new THREE.SphereGeometry(1.0, 56, 44);
       const pos = headGeo.attributes.position;
       const v = new THREE.Vector3();
 
       for (let i = 0; i < pos.count; i++) {
         v.fromBufferAttribute(pos, i);
-        let x = v.x * 0.96;
-        let y = v.y * 1.24;
-        let z = v.z * 1.08;
+        // Slightly slimmer oval head silhouette (less balloon-round)
+        let x = v.x * 0.78;
+        let y = v.y * 1.08;
+        let z = v.z * 0.92;
 
-        // Taper lower half toward refined anatomical jaw & chin
-        if (y < 0.05) {
-          const jt = Math.min(1, (-y + 0.05) / 1.25);
-          x *= 1.0 - jt * 0.36;
-          if (z < 0) z *= 1.0 - jt * 0.25;
+        // Taper jaw & chin firmly into realistic lower face + subtle crown taper
+        if (y < 0.0) {
+          const t = Math.min(1, -y / 1.08);
+          x *= 1.0 - t * 0.42;
+          if (z > 0) {
+            z *= 1.0 - t * 0.22;
+          } else {
+            z *= 1.0 - t * 0.34;
+          }
+        } else {
+          // Subtle cranial dome taper above brow
+          const crown = Math.max(0, (y - 0.35) / 0.73);
+          x *= 1.0 - crown * 0.08;
         }
-        // Flatten temples slightly
-        if (Math.abs(x) > 0.6 && y > -0.35 && y < 0.55) {
+
+        // Subtle cheekbones & flat temple sides so glasses arms sit close along head
+        if (Math.abs(x) > 0.58 && y > -0.25 && y < 0.48) {
           x *= 0.94;
         }
-        // Subtle brow arch & nose bridge ridge facing +Z
+
+        // Facial planes: brow ridge, recessed orbits, crisp nose bridge + tip, gentle chin
         if (z > 0.15) {
-          const browFactor = Math.exp(-Math.pow((y - 0.32) / 0.18, 2)) * Math.exp(-Math.pow(x / 0.65, 2));
-          z += browFactor * 0.11;
+          const brow = Math.exp(-Math.pow((y - 0.32) / 0.14, 2)) * Math.exp(-Math.pow(x / 0.50, 2));
+          z += brow * 0.06;
 
-          const noseBridge = Math.exp(-Math.pow(x / 0.13, 2)) * Math.exp(-Math.pow((y + 0.04) / 0.30, 2));
-          z += noseBridge * 0.24;
+          const eyeOrbit =
+            (Math.exp(-Math.pow((x - 0.30) / 0.17, 2)) + Math.exp(-Math.pow((x + 0.30) / 0.17, 2))) *
+            Math.exp(-Math.pow((y - 0.16) / 0.13, 2));
+          z -= eyeOrbit * 0.08;
 
-          const eyeRecess =
-            (Math.exp(-Math.pow((x - 0.36) / 0.20, 2)) + Math.exp(-Math.pow((x + 0.36) / 0.20, 2))) *
-            Math.exp(-Math.pow((y - 0.14) / 0.14, 2));
-          z -= eyeRecess * 0.09;
+          const cheek =
+            (Math.exp(-Math.pow((x - 0.36) / 0.18, 2)) + Math.exp(-Math.pow((x + 0.36) / 0.18, 2))) *
+            Math.exp(-Math.pow((y + 0.08) / 0.15, 2));
+          z += cheek * 0.045;
 
-          const chinSculpt = Math.exp(-Math.pow(x / 0.26, 2)) * Math.exp(-Math.pow((y + 0.96) / 0.22, 2));
-          z += chinSculpt * 0.14;
+          const noseBridge =
+            Math.exp(-Math.pow(x / 0.08, 2)) * Math.exp(-Math.pow((y - 0.06) / 0.22, 2));
+          const noseTip =
+            Math.exp(-Math.pow(x / 0.075, 2)) * Math.exp(-Math.pow((y + 0.10) / 0.10, 2));
+          z += noseBridge * 0.14 + noseTip * 0.08;
+
+          const chin =
+            Math.exp(-Math.pow(x / 0.22, 2)) * Math.exp(-Math.pow((y + 0.74) / 0.18, 2));
+          z += chin * 0.05;
         }
 
         pos.setXYZ(i, x, y, z);
       }
       headGeo.computeVertexNormals();
+
+      // Head positioned cleanly behind lenses so glasses bridge hugs the nose at z ≈ +0.04
       const headMesh = new THREE.Mesh(headGeo, bustMat);
-      headMesh.position.set(0, -0.02, -0.96);
+      headMesh.position.set(0, 0.06, -0.92);
       headMesh.castShadow = true;
       bustGroup.add(headMesh);
 
-      // Subtle sculpted neck & collarbone base
+      // Sculpted neck + matte plinth shoulders beveling down cleanly to y = -1.765 (above -1.78 floor: zero z-fighting!)
       const neckPts = [
-        new THREE.Vector2(0.46, -0.78),
-        new THREE.Vector2(0.42, -1.20),
-        new THREE.Vector2(0.55, -1.48),
-        new THREE.Vector2(1.25, -1.72),
+        new THREE.Vector2(0.38, -0.52),
+        new THREE.Vector2(0.35, -0.96),
+        new THREE.Vector2(0.44, -1.20),
+        new THREE.Vector2(0.96, -1.48),
+        new THREE.Vector2(1.06, -1.66),
+        new THREE.Vector2(0.98, -1.765),
       ];
-      const neckGeo = new THREE.LatheGeometry(neckPts, 44);
+      const neckGeo = new THREE.LatheGeometry(neckPts, 48);
+      neckGeo.scale(1.12, 1.0, 0.74);
       const neckMesh = new THREE.Mesh(neckGeo, bustMat);
-      neckMesh.position.set(0, -0.02, -1.10);
+      neckMesh.position.set(0, 0.0, -1.04);
+      neckMesh.castShadow = true;
       bustGroup.add(neckMesh);
 
-      // Subtle ear contours aligning naturally under Ray-Ban Meta temple ear hooks
+      // Ears positioned right underneath temple arms (`y = 0.22, z = -1.06`)
       for (const s of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 16), bustMat);
-        ear.scale.set(0.45, 1.35, 0.85);
-        ear.position.set(0.96 * s, -0.14, -1.16);
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.13, 20, 16), bustMat);
+        ear.scale.set(0.34, 1.38, 0.78);
+        ear.position.set(0.77 * s, 0.21, -1.06);
         bustGroup.add(ear);
       }
 
@@ -562,16 +559,14 @@
     const caseObj = buildChargingCase();
     const bustObj = buildStudioBust();
 
-    // Parent group aligned so portrait and glasses rotate harmoniously
     const heroPivot = new THREE.Group();
     scene.add(heroPivot);
     heroPivot.add(bustObj.bustGroup);
     heroPivot.add(caseObj.group);
     heroPivot.add(glasses.root);
 
-    caseObj.group.position.set(0, -0.84, -0.15);
+    caseObj.group.position.set(0, -0.90, -0.15);
 
-    // Touch drag to inspect glasses from any angle cleanly
     const dom = renderer.domElement;
     dom.addEventListener('pointerdown', (e) => {
       state.isDragging = true;
@@ -585,7 +580,7 @@
       state.lastX = e.clientX;
       state.lastY = e.clientY;
       state.dragYaw += dx * 0.012;
-      state.dragPitch = Math.max(-0.45, Math.min(0.45, state.dragPitch + dy * 0.008));
+      state.dragPitch = Math.max(-0.4, Math.min(0.4, state.dragPitch + dy * 0.008));
     });
     window.addEventListener('pointerup', () => {
       state.isDragging = false;
@@ -612,17 +607,15 @@
       elapsedTotal += dt;
       const t = elapsedTotal;
 
-      // Guarantee camera matches current WebView container size after Compose layout passes
       const cw = renderer.domElement.clientWidth || window.innerWidth;
       const ch = renderer.domElement.clientHeight || window.innerHeight;
       if (cw > 1 && ch > 1 && Math.abs(camera.aspect - cw / ch) > 0.01) {
         syncViewport();
       }
 
-      // Smoothly move state.progress toward state.targetStage (0..2)
       const diff = state.targetStage - state.progress;
       if (Math.abs(diff) > 0.001) {
-        const speed = 0.85; // ~1.15s per full stage transition so 360 spin + fold reads fluidly
+        const speed = 0.78;
         const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * speed);
         state.progress += step;
       } else {
@@ -634,78 +627,81 @@
         state.dragPitch *= Math.pow(0.08, dt);
       }
 
-      const p = state.progress; // 0 = In Case, 1 = Removed/Floating, 2 = Wearing on Bust
-      const caseT = Math.min(1, Math.max(0, p));       // 0..1
-      const wearT = Math.min(1, Math.max(0, p - 1));   // 0..1
+      const p = state.progress;
+      const caseT = Math.min(1, Math.max(0, p));
+      const wearT = Math.min(1, Math.max(0, p - 1));
 
-      // Ease curves
       const smoothCase = caseT * caseT * (3 - 2 * caseT);
       const smoothWear = wearT * wearT * (3 - 2 * wearT);
 
-      // 1) Leather Charging Case Lid + Visibility
-      // Lid swings open fast as glasses rise out (0 -> 0.55), stays visible while p < 1.35
-      const lidOpenFactor = Math.min(1, Math.max(0, (caseT - 0.03) / 0.45));
-      caseObj.lidPivot.rotation.x = -lidOpenFactor * 1.68;
+      // 1) Case lid swings wide BEFORE glasses lift/dock so no clipping occurs
+      const lidOpenFactor = Math.min(1, Math.max(0, (caseT - 0.02) / 0.30));
+      caseObj.lidPivot.rotation.x = -lidOpenFactor * 1.72;
 
-      const caseSink = smoothWear * 2.4;
-      caseObj.group.position.y = -0.84 - caseSink;
-      caseObj.group.scale.setScalar(Math.max(0.001, 1 - smoothWear * 0.85));
-      caseObj.group.visible = wearT < 0.96;
+      const caseSink = smoothWear * 2.2;
+      caseObj.group.position.y = -0.96 - caseSink;
+      caseObj.group.scale.setScalar(Math.max(0.001, 0.82 * (1 - smoothWear * 0.85)));
+      caseObj.group.visible = wearT < 0.94;
 
-      // Charging LED amber pulse inside case
       const caseLedPulse = 0.9 + Math.sin(t * 3.0) * 0.5;
       caseObj.caseLedMat.emissiveIntensity = caseLedPulse;
       caseObj.caseLedMat.emissive.setHex(p < 0.35 ? 0xf59e0b : 0x34d399);
 
-      // 2) Hinged Temple Arms Folding INWARD across bridge (left = -theta, right = +theta)
-      // Folds cleanly between p = 0.14..0.86 while rotating 360 deg
-      const foldT = 1 - Math.min(1, Math.max(0, (p - 0.14) / 0.72));
+      // 2) Simultaneous hinged temple folding during 360 spin (0.18..0.85)
+      const foldT = 1 - Math.min(1, Math.max(0, (p - 0.18) / 0.67));
       glasses.leftArmPivot.rotation.y = -foldT * 1.54;
       glasses.rightArmPivot.rotation.y = foldT * 1.49;
 
-      // 3) 360-degree Y Spin between In Case (0) <-> Removed (1)
-      const spinAngle = (1 - smoothCase) * (Math.PI * 2);
-      const floatSpinSway = (1 - smoothWear) * caseT * Math.sin(t * 0.75) * 0.36;
-      const baseHeroYaw = -0.34 + floatSpinSway + state.dragYaw;
+      // 3) Clean turntable 360 spin ONLY once glasses clear the case rim (0.22..0.92)
+      const spinWindow = Math.min(1, Math.max(0, (caseT - 0.20) / 0.72));
+      const smoothSpin = spinWindow * spinWindow * (3 - 2 * spinWindow);
+      const spinAngle = (1 - smoothSpin) * (Math.PI * 2);
+
+      // Subtle turn in Out/Unworn showcase; framed cleanly in 3/4 view when Wearing
+      const floatSway = (1 - smoothWear) * caseT * Math.sin(t * 0.75) * 0.38;
+      const baseHeroYaw = -0.42 + floatSway + state.dragYaw;
 
       glasses.root.rotation.y = spinAngle;
-      glasses.root.rotation.x = (1 - smoothCase) * 0.22 - Math.sin(smoothWear * Math.PI) * 0.12;
+      glasses.root.rotation.x = (1 - smoothCase) * 0.14;
 
-      // Vertical & Depth flight trajectory: In Case (0) -> Hovering Above Case (1) -> On Bust Nose Bridge (2)
-      const dockY = -0.82;
-      const floatY = 0.32 + Math.sin(t * 1.6) * 0.045 * (1 - smoothWear * 0.75);
-      const wearY = 0.11;
+      // Vertical rise straight out of cradle (0..1), then glide onto nose bridge (1..2)
+      const dockY = -0.92;
+      const floatY = 0.24 + Math.sin(t * 1.5) * 0.04 * (1 - smoothWear * 0.8);
+      const wearY = 0.22;
+
+      const riseWeight = Math.min(1, Math.max(0, (caseT - 0.15) / 0.65));
+      const smoothRise = riseWeight * riseWeight * (3 - 2 * riseWeight);
+
       const glassesY =
         p <= 1
-          ? dockY + (floatY - dockY) * smoothCase
-          : floatY + (wearY - floatY) * smoothWear + Math.sin(smoothWear * Math.PI) * 0.38;
+          ? dockY + (floatY - dockY) * smoothRise
+          : floatY + (wearY - floatY) * smoothWear;
 
-      const dockZ = -0.05;
-      const floatZ = 0.22;
-      const wearZ = 0.04;
+      const dockZ = -0.08;
+      const floatZ = 0.34;
+      const wearZ = 0.06;
       const glassesZ =
         p <= 1
-          ? dockZ + (floatZ - dockZ) * smoothCase
-          : floatZ + (wearZ - floatZ) * smoothWear;
+          ? dockZ + (floatZ - dockZ) * smoothRise
+          : floatZ + (wearZ - floatZ) * smoothWear + Math.sin(smoothWear * Math.PI) * 0.38;
 
+      // Scale 0.62 tucked cleanly in 0.82x case -> 0.98 showcase -> 0.77 tailored to head & ears
       const glassesScale =
         p <= 1
-          ? 0.72 + (1.02 - 0.72) * smoothCase
-          : 1.02 + (0.94 - 1.02) * smoothWear;
+          ? 0.62 + (0.98 - 0.62) * smoothRise
+          : 0.98 + (0.77 - 0.98) * smoothWear;
 
       glasses.root.position.set(0, glassesY, glassesZ);
       glasses.root.scale.setScalar(glassesScale);
 
-      // 4) Realistic Studio Mannequin Bust visibility & arrival
-      bustObj.bustGroup.visible = wearT > 0.01;
+      // 4) Bust fades gently in behind glasses without hopping vertically
+      bustObj.bustGroup.visible = wearT > 0.02;
       bustObj.bustMat.opacity = smoothWear;
-      bustObj.bustGroup.position.y = (1 - smoothWear) * -0.55;
+      bustObj.bustGroup.position.set(0, 0, -0.25 * (1 - smoothWear));
 
-      // Subtle interactive hero rotation
       heroPivot.rotation.y = baseHeroYaw;
       heroPivot.rotation.x = state.dragPitch;
 
-      // 5) Hardware Camera + Voice Reactive LED Glows
       const pulse = 0.55 + Math.sin(t * 4.5) * 0.45;
       camLedMat.emissiveIntensity = state.cameraActive ? 1.8 + pulse * 1.4 : 0.2;
       statusLedMat.emissive.setHex(state.cameraActive ? 0xfb7185 : 0x38bdf8);
