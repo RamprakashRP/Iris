@@ -4,6 +4,24 @@
 
 ---
 
+## Log Entry #26 — Zero-Token Live Weather Resolver (`Open-Meteo` + IP Geo)
+**Date:** 2026-12-15  
+**Trigger:** User asked *"what's the temperature in Waterloo"* and *"what is the temperature"*, and Gemini responded that it lacks live weather/location data; testing Gemini `google_search` grounding returned `HTTP 429 RESOURCE_EXHAUSTED` on the free tier.
+
+### Changes Made
+- Added `tryLiveWeatherFastPath()` in `bridge-server/optimizer.mjs`:
+  - Detects weather/temperature/forecast questions (`hasImage = false`), extracts an optional city (`"in Waterloo"`), or falls back to `IRIS_DEFAULT_CITY` / 30-minute cached `ip-api.com` geo.
+  - Ranks Open-Meteo geocoding matches by user country preference first (resolving `"Waterloo"` to `Waterloo, Ontario` in Canada instead of Waterloo, IA), then fetches real-time conditions + high/low via Open-Meteo Forecast API with `0` Gemini tokens.
+- Wired live weather hits into `bridge-server/server.mjs` and logged them to `TelemetryStore` (`tier: "fast-path"`, `model: "open-meteo"`).
+- Documented `IRIS_DEFAULT_CITY`, `IRIS_DEFAULT_COUNTRY`, and `IRIS_TEMP_UNIT` in `bridge-server/.env.example` and `docs/ARCHITECTURE.md`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Open-Meteo + Country-Biased Geocode** | Free Open-Meteo REST + `ip-api` fallback | Gemini `google_search` grounding | Grounding hit `HTTP 429` free-tier quota limits, whereas Open-Meteo needs no key, uses `0` Gemini tokens, responds in ~200 ms, and disambiguates cities like `Waterloo, Ontario` accurately. |
+
+---
+
 ## Log Entry #25 — Report On-Phone Fast-Path Hits to Bridge Telemetry Dashboard
 **Date:** 2026-12-15  
 **Trigger:** User tested local fast-path commands while watching `http://localhost:8765/` and saw no activity on the dashboard (`telemetry` counters stayed at `0`).

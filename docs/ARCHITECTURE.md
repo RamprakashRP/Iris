@@ -94,7 +94,7 @@ Auth Header: `Authorization: Bearer <token>`
 - **Why Compressed Camera Stream + 20s Idle Sleep?** Meta's Android DAT SDK pauses uncompressed (`compressVideo = false`) streams when backgrounded; compressed streams survive lock screen, while 20s idle sleep preserves Gen 2 battery.
 
 ## Module 3 Design Notes — Cost & Latency Optimization
-- **Zero-Token Local Fast-Path (`LocalFastPath.kt` + `optimizer.mjs`):** `stop`, `repeat`, time/date, battery % status, timers, alarms, and bridge usage queries resolve deterministically without calling Gemini.
+- **Zero-Token Local Fast-Path (`LocalFastPath.kt` + `optimizer.mjs`):** `stop`, `repeat`, time/date, battery % status, timers, alarms, live weather/temperature (`Open-Meteo` + country-biased geocoding/IP geo fallback), and bridge usage queries resolve deterministically without calling Gemini.
 - **Tiered Model Router & Output Budgeting (`optimizer.mjs`):** Routes routine queries to `gemini-3.5-flash-lite` (`maxOutputTokens: 140`) and escalates dense OCR (`1280px@85%`) or complex multi-step queries to `gemini-3.5-flash` (`maxOutputTokens: 360`), falling back seamlessly if a tier is unavailable or rate-limited.
 - **Adaptive Vision Resolution (`WearablesManager.kt`):** Sends `768px@70%` JPEG by default for scenes and upgrades to `1280px@85%` only when detail/reading keywords match.
 - **Rolling Digest & Context Caching (`RollingContextManager` / `ContextCacheManager`):** Keeps the last 4 turns verbatim while folding older turns into a compact text digest, and automatically activates Gemini `cachedContents` when `profile.txt` + instructions exceed ~1,200 tokens.

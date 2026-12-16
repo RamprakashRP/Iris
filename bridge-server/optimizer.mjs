@@ -7,6 +7,170 @@ const COMPLEX_REASONING_REGEX =
 const DENSE_VISION_REGEX =
   /\b(?:read|transcribe|menu|ingredients|receipt|nutrition|label|serial|error code|fine print|document)\b/i;
 
+const WEATHER_INTENT_REGEX =
+  /\b(?:weather|temperature|forecast|how (?:hot|cold|warm|chilly|humid) is it|is it (?:raining|snowing|cold|warm|hot) (?:outside|today|in))\b/i;
+
+const WEATHER_CITY_REGEX =
+  /\b(?:in|at|for)\s+([a-z][a-z\s.'-]{1,40})$/i;
+
+const TRAILING_TIME_WORDS_REGEX =
+  /\s+\b(?:right now|today|tonight|tomorrow|currently|outside|now|please)\b.*$/i;
+
+const WMO_DESCRIPTIONS = {
+  0: "clear skies",
+  1: "mainly clear skies",
+  2: "partly cloudy",
+  3: "overcast",
+  45: "foggy",
+  48: "icy fog",
+  51: "light drizzle",
+  53: "moderate drizzle",
+  55: "dense drizzle",
+  61: "light rain",
+  63: "moderate rain",
+  65: "heavy rain",
+  71: "light snow",
+  73: "moderate snow",
+  75: "heavy snow",
+  77: "snow grains",
+  80: "light rain showers",
+  81: "rain showers",
+  82: "heavy rain showers",
+  85: "light snow showers",
+  86: "heavy snow showers",
+  95: "thunderstorms",
+};
+
+let cachedIpGeo = null;
+let cachedIpGeoAt = 0;
+
+async function getApproxIpLocation() {
+  if (cachedIpGeo && Date.now() - cachedIpGeoAt < 30 * 60_000) {
+    return cachedIpGeo;
+  }
+  try {
+    const res = await fetch("http://ip-api.com/json/?fields=status,city,regionName,countryCode,lat,lon", {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.status === "success" && typeof json.lat === "number") {
+        cachedIpGeo = json;
+        cachedIpGeoAt = Date.now();
+        return json;
+      }
+    }
+  } catch {
+    // Non-fatal fallback
+  }
+  return cachedIpGeo;
+}
+
+async function resolveWeatherPlace(rawCity, defaultCity) {
+  const ipGeo = await getApproxIpLocation();
+  const preferredCountry = (process.env.IRIS_DEFAULT_COUNTRY || ipGeo?.countryCode || "").toUpperCase();
+  const queryCity = (rawCity || defaultCity || "").trim();
+
+  if (!queryCity && ipGeo) {
+    return {
+      label: [ipGeo.city, ipGeo.regionName].filter(Boolean).join(", "),
+      lat: ipGeo.lat,
+      lon: ipGeo.lon,
+      countryCode: preferredCountry,
+    };
+  }
+  if (!queryCity) return null;
+
+  const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+    queryCity,
+  )}&count=10&language=en&format=json`;
+  const geoRes = await fetch(geoUrl, { signal: AbortSignal.timeout(3500) });
+  if (!geoRes.ok) return null;
+  const geoJson = await geoRes.json();
+  const results = Array.isArray(geoJson?.results) ? geoJson.results : [];
+  if (results.length === 0) return null;
+
+  const lowerCity = queryCity.toLowerCase();
+  const sorted = [...results].sort((a, b) => {
+    const aCountry = preferredCountry && a.country_code === preferredCountry ? 1 : 0;
+    const bCountry = preferredCountry && b.country_code === preferredCountry ? 1 : 0;
+    if (aCountry !== bCountry) return bCountry - aCountry;
+    const aExact = String(a.name || "").toLowerCase() === lowerCity ? 1 : 0;
+    const bExact = String(b.name || "").toLowerCase() === lowerCity ? 1 : 0;
+    if (aExact !== bExact) return bExact - aExact;
+    return (b.population || 0) - (a.population || 0);
+  });
+
+  const best = sorted[0];
+  return {
+    label: [best.name, best.admin1 || best.country].filter(Boolean).join(", "),
+    lat: best.latitude,
+    lon: best.longitude,
+    countryCode: String(best.country_code || preferredCountry).toUpperCase(),
+  };
+}
+
+/**
+ * Resolves live temperature/weather queries via Open-Meteo (zero Gemini tokens, ~200ms).
+ * Supports both explicit cities ("temperature in Waterloo") and local fallback via IRIS_DEFAULT_CITY or IP geo.
+ */
+export async function tryLiveWeatherFastPath(text, hasImage) {
+  if (hasImage) return null;
+  const cleaned = String(text || "")
+    .replace(/[?.!,;]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned || !WEATHER_INTENT_REGEX.test(cleaned)) return null;
+
+  let cityQuery = "";
+  const cityMatch = cleaned.match(WEATHER_CITY_REGEX);
+  if (cityMatch) {
+    cityQuery = cityMatch[1].replace(TRAILING_TIME_WORDS_REGEX, "").trim();
+  }
+
+  const t0 = Date.now();
+  try {
+    const place = await resolveWeatherPlace(cityQuery, process.env.IRIS_DEFAULT_CITY || "");
+    if (!place) return null;
+
+    const unitPref = (process.env.IRIS_TEMP_UNIT || "").trim().toUpperCase();
+    const useFahrenheit = unitPref ? unitPref === "F" : place.countryCode === "US";
+    const tempUnitParam = useFahrenheit ? "&temperature_unit=fahrenheit&wind_speed_unit=mph" : "";
+
+    const wxUrl =
+      `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
+      `&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m` +
+      `&daily=temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=1${tempUnitParam}`;
+    const wxRes = await fetch(wxUrl, { signal: AbortSignal.timeout(4000) });
+    if (!wxRes.ok) return null;
+    const wx = await wxRes.json();
+    const cur = wx?.current;
+    if (!cur || typeof cur.temperature_2m !== "number") return null;
+
+    const unitWord = useFahrenheit ? "degrees Fahrenheit" : "degrees Celsius";
+    const windUnit = useFahrenheit ? "miles per hour" : "kilometers per hour";
+    const temp = Math.round(cur.temperature_2m);
+    const feels = Math.round(cur.apparent_temperature ?? cur.temperature_2m);
+    const cond = WMO_DESCRIPTIONS[cur.weather_code] || "mixed conditions";
+    const wind = Math.round(cur.wind_speed_10m || 0);
+    const hi = wx?.daily?.temperature_2m_max?.[0];
+    const lo = wx?.daily?.temperature_2m_min?.[0];
+    const rangeText =
+      typeof hi === "number" && typeof lo === "number"
+        ? ` Today's high is ${Math.round(hi)} and the low is ${Math.round(lo)}.`
+        : "";
+
+    const reply = `It's currently ${temp} ${unitWord} with ${cond} in ${place.label}, feeling like ${feels}, with wind around ${wind} ${windUnit}.${rangeText}`;
+    return {
+      text: reply,
+      reason: "live-weather",
+      latencyMs: Date.now() - t0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Deterministic server-side fast-path (Module 3 M3.1) catching simple queries sent over manual text
  * or remote controls without burning Gemini API tokens.

@@ -9,6 +9,7 @@ import {
   RollingContextManager,
   routeQuery,
   tryBridgeFastPath,
+  tryLiveWeatherFastPath,
 } from "./optimizer.mjs";
 import { TelemetryStore } from "./telemetry.mjs";
 
@@ -150,6 +151,34 @@ wss.on("connection", (ws, req) => {
           id: msg.id,
           text: fastHit.text,
           meta: { tier: "fast-path", model: "local-bridge", totalTokens: 0, latencyMs: 1 },
+        }),
+      );
+      return;
+    }
+
+    const weatherHit = await tryLiveWeatherFastPath(msg.text, hasImage);
+    if (weatherHit) {
+      telemetry.recordEvent({
+        text: msg.text,
+        tier: "fast-path",
+        model: "open-meteo",
+        hasImage: false,
+        latencyMs: weatherHit.latencyMs,
+        reason: weatherHit.reason,
+      });
+      lastReplyText = weatherHit.text;
+      console.log(`[Weather] (${weatherHit.latencyMs}ms) ${weatherHit.text}`);
+      ws.send(
+        JSON.stringify({
+          type: "reply",
+          id: msg.id,
+          text: weatherHit.text,
+          meta: {
+            tier: "fast-path",
+            model: "open-meteo",
+            totalTokens: 0,
+            latencyMs: weatherHit.latencyMs,
+          },
         }),
       );
       return;
