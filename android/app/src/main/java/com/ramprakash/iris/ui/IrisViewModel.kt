@@ -341,6 +341,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
               hadImage = false,
               metaLabel = "phone-fast · 0 tok",
           )
+          bridge.sendFastPathTelemetry(transcript, fastPath.text)
           audio.speak(fastPath.text, expectFollowUp = false)
         }
       }

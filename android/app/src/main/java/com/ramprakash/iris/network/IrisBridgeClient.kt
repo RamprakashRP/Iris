@@ -117,6 +117,21 @@ class IrisBridgeClient(
   fun sendCapture(text: String, imageJpeg: ByteArray?): Boolean =
       sendPayload("capture", text, imageJpeg, visionProfile = null)
 
+  fun sendFastPathTelemetry(text: String, reply: String, latencyMs: Long = 1L): Boolean {
+    val ws = webSocket ?: return false
+    val json =
+        JSONObject().apply {
+          put("type", "telemetry")
+          put("tier", "fast-path")
+          put("model", "phone-local")
+          put("text", text)
+          put("reply", reply)
+          put("latencyMs", latencyMs)
+          put("timestamp", System.currentTimeMillis())
+        }
+    return ws.send(json.toString())
+  }
+
   private fun sendPayload(
       type: String,
       text: String,

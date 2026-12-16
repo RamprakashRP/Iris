@@ -4,6 +4,25 @@
 
 ---
 
+## Log Entry #25 — Report On-Phone Fast-Path Hits to Bridge Telemetry Dashboard
+**Date:** 2026-12-15  
+**Trigger:** User tested local fast-path commands while watching `http://localhost:8765/` and saw no activity on the dashboard (`telemetry` counters stayed at `0`).
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/network/IrisBridgeClient.kt` and `IrisViewModel.kt`:
+  - Added `sendFastPathTelemetry()` (`type: "telemetry"`) whenever `LocalFastPath` handles an on-device command, so zero-token hits (`phone-local`) appear live in `http://localhost:8765/`.
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/LocalFastPath.kt`:
+  - Added extra natural phrasing variants for time and battery checks (`"what is the time"`, `"check the battery"`, `"what's my battery"`).
+- Updated `bridge-server/server.mjs`:
+  - Handled incoming `"telemetry"` WebSocket messages and recorded them under `tier: "fast-path"` in `TelemetryStore`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Async Telemetry Forwarding** | Best-effort WebSocket `type: "telemetry"` notification after local execution | Local-only logging or forcing fast-path through server | Keeps ~1 ms offline responsiveness on-phone while still surfacing zero-token savings live on `http://localhost:8765/`. |
+
+---
+
 ## Log Entry #24 — Module 3: Inference Cost & Latency Optimization (M3.1 – M3.6)
 **Date:** 2026-12-15  
 **Trigger:** User requested starting **Module 3** to cut Gemini API token usage, lower vision payload sizes, keep responses crisp, and add a live cost/token telemetry dashboard.

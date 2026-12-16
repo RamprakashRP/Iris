@@ -26,7 +26,15 @@ object LocalFastPath {
       setOf("repeat", "repeat that", "say that again", "what did you say", "come again", "pardon")
 
   private val TIME_PHRASES =
-      setOf("what time is it", "whats the time", "what's the time", "tell me the time", "current time", "time is it")
+      setOf(
+          "what time is it",
+          "what is the time",
+          "whats the time",
+          "what's the time",
+          "tell me the time",
+          "current time",
+          "time is it",
+      )
 
   private val DATE_PHRASES =
       setOf(
@@ -47,7 +55,11 @@ object LocalFastPath {
           "battery status",
           "phone battery",
           "check battery",
+          "check the battery",
           "check my battery",
+          "what's my battery",
+          "whats my battery",
+          "what is my battery",
           "how much battery",
           "battery level",
           "battery percentage",

@@ -112,6 +112,20 @@ wss.on("connection", (ws, req) => {
       return;
     }
 
+    if (msg.type === "telemetry" && msg.text) {
+      telemetry.recordEvent({
+        text: msg.text,
+        tier: msg.tier || "fast-path",
+        model: msg.model || "phone-local",
+        hasImage: false,
+        latencyMs: Number(msg.latencyMs || 1),
+        reason: "phone-fast-path",
+      });
+      if (msg.reply) lastReplyText = msg.reply;
+      console.log(`[Phone FastPath] ${msg.text} -> ${msg.reply || ""}`);
+      return;
+    }
+
     if (msg.type !== "query" || !msg.text) return;
 
     const hasImage = Boolean(msg.imageBase64);
