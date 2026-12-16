@@ -23,6 +23,7 @@
 <body>
   <script type="module">
     import * as THREE from './three.module.js';
+    import { GLTFLoader } from './GLTFLoader.js';
 
     const state = {
       targetStage: 0,      // 0 = in case, 1 = out/unworn, 2 = wearing on bust
@@ -53,10 +54,10 @@
     const scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2(0x060a12, 0.036);
 
-    // Framing angled at a clean 3/4 portrait (~18 deg net) so neither lens hangs off into air
+    // Clean 3/4 portrait studio framing sized cleanly for the 3D scanned LeePerrySmith bust
     const camera = new THREE.PerspectiveCamera(30, initW / initH, 0.1, 45);
-    camera.position.set(1.68, 0.92, 7.55);
-    camera.lookAt(0, -0.14, -0.40);
+    camera.position.set(1.52, 0.88, 7.15);
+    camera.lookAt(0, -0.18, -0.35);
 
     function syncViewport() {
       const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || renderer.domElement.clientWidth);
@@ -305,12 +306,12 @@
 
         const armProfile = new THREE.Shape();
         armProfile.moveTo(0, 0.12);
-        armProfile.lineTo(1.22, 0.08);
-        armProfile.quadraticCurveTo(1.54, 0.06, 1.66, -0.16);
-        armProfile.lineTo(1.78, -0.38);
-        armProfile.quadraticCurveTo(1.82, -0.45, 1.72, -0.45);
-        armProfile.lineTo(1.59, -0.22);
-        armProfile.quadraticCurveTo(1.48, -0.04, 1.20, -0.05);
+        armProfile.lineTo(1.64, 0.075);
+        armProfile.quadraticCurveTo(1.94, 0.055, 2.04, -0.18);
+        armProfile.lineTo(2.14, -0.40);
+        armProfile.quadraticCurveTo(2.18, -0.47, 2.08, -0.47);
+        armProfile.lineTo(1.96, -0.23);
+        armProfile.quadraticCurveTo(1.86, -0.05, 1.62, -0.05);
         armProfile.lineTo(0, -0.10);
         armProfile.closePath();
 
@@ -446,125 +447,48 @@
     }
 
     /**
-     * Sleek monolithic architectural studio bust (no disjoint hair helmet):
-     * proportioned to real adult head width (+/- 0.85 at temples) so 0.69x Wayfarers hug
-     * the nose bridge and rest cleanly over both ears without looking oversized.
+     * Real 3D laser-scanned human bust (LeePerrySmith.glb, CC-BY 3.0 by Lee Perry-Smith / Infinite-Realities)
+     * loaded locally via GLTFLoader and styled as an understated matte graphite studio sculpture.
+     * Center offset (+0.087) and scale (0.38) are derived directly from the GLB vertex accessor bounds.
      */
     function buildStudioBust() {
       const bustGroup = new THREE.Group();
       const bustMat = new THREE.MeshStandardMaterial({
-        color: 0x263244,
-        roughness: 0.87,
-        metalness: 0.04,
-        envMapIntensity: 0.42,
+        color: 0x2c3648,
+        roughness: 0.80,
+        metalness: 0.08,
+        envMapIntensity: 0.62,
         transparent: true,
         opacity: 0,
       });
 
-      const headGeo = new THREE.SphereGeometry(1.0, 64, 48);
-      const pos = headGeo.attributes.position;
-      const v = new THREE.Vector3();
+      const loader = new GLTFLoader();
+      loader.load(
+        './LeePerrySmith.glb',
+        (gltf) => {
+          let headMesh = null;
+          gltf.scene.traverse((child) => {
+            if (child.isMesh && !headMesh) {
+              headMesh = child;
+            }
+          });
+          if (!headMesh) return;
 
-      for (let i = 0; i < pos.count; i++) {
-        v.fromBufferAttribute(pos, i);
-        // Sculpted adult head width (+/- 0.85 at temples matches 0.69x Wayfarer hinge +/- 0.88)
-        let x = v.x * 0.85;
-        let y = v.y * 0.96;
-        let z = v.z * 0.68;
+          headMesh.material = bustMat;
+          headMesh.castShadow = true;
+          headMesh.receiveShadow = true;
 
-        // Crisp jawline taper below eye line
-        if (y < 0.0) {
-          const t = Math.min(1, -y / 0.96);
-          const jawHold = Math.pow(t, 1.38);
-          x *= 1.0 - jawHold * 0.48;
-          if (z > 0) {
-            z *= 1.0 - Math.pow(t, 1.2) * 0.24;
-          } else {
-            z *= 1.0 - Math.pow(t, 0.85) * 0.48;
-          }
-        } else {
-          // Subtle natural crown taper (less bulbous dome)
-          const crown = Math.max(0, (y - 0.28) / 0.68);
-          x *= 1.0 - crown * 0.10;
-          z *= 1.0 - crown * 0.06;
-        }
+          const s = 0.38;
+          headMesh.scale.setScalar(s);
+          // Shift X by +0.087*s to center exact nose/ear midpoint (raw scan sits at x = -0.087)
+          headMesh.position.set(0.087 * s, -0.26, -0.82);
 
-        // Flatten side planes cleanly behind temples
-        if (Math.abs(x) > 0.68 && y > -0.25 && y < 0.45) {
-          x *= 0.96;
-        }
-
-        // Sculpted facial anatomy aligned to headCenter (0, 0.20, -0.66)
-        if (z > 0.05) {
-          const brow =
-            Math.exp(-Math.pow((y - 0.27) / 0.09, 2)) *
-            Math.exp(-Math.pow(x / 0.64, 2));
-          z += brow * 0.055;
-
-          const orbit =
-            (Math.exp(-Math.pow((x - 0.40) / 0.20, 2)) +
-              Math.exp(-Math.pow((x + 0.40) / 0.20, 2))) *
-            Math.exp(-Math.pow((y - 0.04) / 0.13, 2));
-          z -= orbit * 0.09;
-
-          const cheek =
-            (Math.exp(-Math.pow((x - 0.54) / 0.19, 2)) +
-              Math.exp(-Math.pow((x + 0.54) / 0.19, 2))) *
-            Math.exp(-Math.pow((y + 0.14) / 0.14, 2));
-          z += cheek * 0.05;
-
-          const bridge =
-            Math.exp(-Math.pow(x / 0.08, 2)) *
-            Math.exp(-Math.pow((y - 0.07) / 0.14, 2));
-          const tip =
-            Math.exp(-Math.pow(x / 0.09, 2)) *
-            Math.exp(-Math.pow((y + 0.17) / 0.09, 2));
-          z += bridge * 0.105 + tip * 0.165;
-
-          const lips =
-            Math.exp(-Math.pow(x / 0.24, 2)) *
-            Math.exp(-Math.pow((y + 0.46) / 0.06, 2));
-          z += lips * 0.045;
-
-          const chin =
-            Math.exp(-Math.pow(x / 0.21, 2)) *
-            Math.exp(-Math.pow((y + 0.76) / 0.12, 2));
-          z += chin * 0.075;
-        }
-
-        pos.setXYZ(i, x, y, z);
-      }
-      headGeo.computeVertexNormals();
-
-      const headMesh = new THREE.Mesh(headGeo, bustMat);
-      headMesh.position.set(0, 0.20, -0.66);
-      headMesh.castShadow = true;
-      bustGroup.add(headMesh);
-
-      // Strong anatomical neck & sculpted shoulders stopping above floor (zero z-fighting)
-      const neckPts = [
-        new THREE.Vector2(0.52, -0.44),
-        new THREE.Vector2(0.50, -0.84),
-        new THREE.Vector2(0.58, -1.12),
-        new THREE.Vector2(1.22, -1.42),
-        new THREE.Vector2(1.30, -1.66),
-        new THREE.Vector2(1.22, -1.765),
-      ];
-      const neckGeo = new THREE.LatheGeometry(neckPts, 48);
-      neckGeo.scale(1.06, 1.0, 0.72);
-      const neckMesh = new THREE.Mesh(neckGeo, bustMat);
-      neckMesh.position.set(0, 0.0, -0.84);
-      neckMesh.castShadow = true;
-      bustGroup.add(neckMesh);
-
-      // Ears positioned at (x = +/- 0.84, y = 0.24, z = -0.86) directly under 0.69x temple bends
-      for (const s of [-1, 1]) {
-        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.135, 20, 16), bustMat);
-        ear.scale.set(0.32, 1.38, 0.74);
-        ear.rotation.x = -0.12;
-        ear.position.set(0.84 * s, 0.24, -0.86);
-        bustGroup.add(ear);
-      }
+          bustGroup.add(headMesh);
+          console.log('IRIS_BUST_LOADED', 'LeePerrySmith.glb');
+        },
+        undefined,
+        (err) => console.error('IRIS_BUST_LOAD_ERR:', err?.message || err),
+      );
 
       return { bustGroup, bustMat };
     }
@@ -679,10 +603,10 @@
       glasses.root.rotation.y = spinAngle;
       glasses.root.rotation.x = (1 - smoothCase) * 0.14;
 
-      // Vertical rise straight out of cradle (0..1), then glide snugly onto nose bridge (1..2)
+      // Vertical rise straight out of cradle (0..1), then glide snugly onto LeePerrySmith nose bridge (1..2)
       const dockY = -0.92;
       const floatY = 0.24 + Math.sin(t * 1.5) * 0.04 * (1 - smoothWear * 0.8);
-      const wearY = 0.23;
+      const wearY = 0.342;
 
       const riseWeight = Math.min(1, Math.max(0, (caseT - 0.15) / 0.65));
       const smoothRise = riseWeight * riseWeight * (3 - 2 * riseWeight);
@@ -694,24 +618,25 @@
 
       const dockZ = -0.08;
       const floatZ = 0.34;
-      const wearZ = 0.025;
+      const wearZ = 0.11;
       const glassesZ =
         p <= 1
           ? dockZ + (floatZ - dockZ) * smoothRise
           : floatZ + (wearZ - floatZ) * smoothWear + Math.sin(smoothWear * Math.PI) * 0.34;
 
-      // Scale 0.62 tucked cleanly in case -> 0.96 showcase -> 0.69 tailored to human face width
+      // Scale 0.56 tucked cleanly inside case -> 0.94 showcase -> 0.505 tailored to LeePerrySmith temples/ears
       const glassesScale =
         p <= 1
-          ? 0.62 + (0.96 - 0.62) * smoothRise
-          : 0.96 + (0.69 - 0.96) * smoothWear;
+          ? 0.56 + (0.94 - 0.56) * smoothRise
+          : 0.94 + (0.505 - 0.94) * smoothWear;
 
       glasses.root.position.set(0, glassesY, glassesZ);
       glasses.root.scale.setScalar(glassesScale);
 
-      // 4) Bust fades cleanly in behind glasses
+      // 4) Switch bust to solid depth-sorted matte opacity once settled cleanly in place
       bustObj.bustGroup.visible = wearT > 0.02;
       bustObj.bustMat.opacity = smoothWear;
+      bustObj.bustMat.transparent = smoothWear < 0.995;
       bustObj.bustGroup.position.set(0, 0, -0.22 * (1 - smoothWear));
 
       heroPivot.rotation.y = baseHeroYaw;

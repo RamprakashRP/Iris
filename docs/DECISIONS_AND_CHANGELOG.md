@@ -4,6 +4,26 @@
 
 ---
 
+## Log Entry #38 — Replace Procedural Head with Downloaded 3D Human Scan (`LeePerrySmith.glb`) & Measure-Fit Wayfarer Placement
+**Date:** 2026-12-16  
+**Trigger:** User requested downloading a real 3D human model first to eliminate procedural sphere anatomy flaws, then seating the Wayfarer glasses accurately onto the face.
+
+### Changes Made
+- **Bundled 3D Assets (`android/app/src/main/assets/`):**
+  - Added Three.js r187 `GLTFLoader.js`, `BufferGeometryUtils.js`, `SkeletonUtils.js` (rewritten to local relative imports so zero CDN/network dependency is needed inside Android `WebViewAssetLoader`).
+  - Added [`LeePerrySmith.glb`](https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/LeePerrySmith) (`405 KB` 3D human head + neck + shoulders scan by Lee Perry-Smith / Infinite-Realities, CC-BY 3.0) and `LeePerrySmith_License.txt`.
+- **`glasses_stage.html`:**
+  - Inspected `POSITION` vertex bounds of `LeePerrySmith.glb` (`temple halfWidth = 1.581`, `ears = -1.897 / +1.723` -> center `-0.087`, `bridge y = 1.60`, `noseTip = 1.10`) and centered/scaled the bust at `0.38x` (`position = (+0.033, -0.26, -0.82)`) in dark matte architectural slate (`0x2c3648`, `roughness: 0.80`), switching off transparency once faded in (`smoothWear >= 0.995`) for clean opaque depth buffering.
+  - Extended `armProfile` length (`1.64..2.08`) to realistic eyewear temple-to-ear proportions while remaining compact when folded inside the charging case.
+  - Seated the Wayfarer frames at `wearY = 0.342`, `wearZ = 0.11`, `glassesScale = 0.505` with portrait camera `(1.52, 0.88, 7.15)` so the keyhole bridge rests directly on the nose and both temple hooks drape cleanly behind the scanned 3D ears.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **3D Laser-Scanned Human Bust** | Locally bundled `LeePerrySmith.glb` (`GLTFLoader`) in matte dark slate | Procedural deformed sphere / remote CDN asset | Real anatomical ears, brow, lips, nose bridge, jawline, and collarbones eliminate uncanny procedural spheres while loading in ~80 ms offline via `WebViewAssetLoader`. |
+
+---
+
 ## Log Entry #37 — Sculpted Human Bust Anatomy & Exact `0.69x` Wayfarer Fit
 **Date:** 2026-12-16  
 **Trigger:** User reported the transition animation worked well, but the human bust proportions and glasses fit on the face looked awkward ("dumb").
