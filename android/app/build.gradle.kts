@@ -59,6 +59,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.androidx.material.icons.extended)
   implementation(libs.androidx.material3)
+  implementation("androidx.webkit:webkit:1.12.1")
   implementation(libs.kotlinx.collections.immutable)
   implementation(libs.okhttp)
   implementation(libs.mwdat.core)

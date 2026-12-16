@@ -44,7 +44,7 @@ Iris (**Project 1**) is intentionally built as a decoupled **hardware I/O bridge
 | `audio/LocalFastPath.kt` | Deterministic zero-token device command router handling `stop`, `repeat`, `time`, `date`, `battery`, `timer`, and `alarm` intents locally in ~1ms before WebSocket dispatch. |
 | `service/IrisForegroundService.kt` | Replaced above — see runtime/service entries. |
 | `network/IrisBridgeClient.kt` | OkHttp WebSocket client with Home LAN + Away Tailscale host alternation, `ConnectivityManager.NetworkCallback` TCP re-probe on Wi-Fi/5G handoff (`M5.1`), URL sanitization, optional `wss://` TLS (`M5.2`), and Bearer auth. |
-| `ui/IrisViewModel.kt`, `IrisScreen.kt` & `GlassesSceneCard.kt` | Coordinates state flows, local fast-path interception, vision-keyword detection + adaptive quality profiles, 3D-perspective animated Ray-Ban Meta state stage (`M6.4`), quick-prompt chips, and AMOLED Compose UI. |
+| `ui/IrisViewModel.kt`, `IrisScreen.kt` & `GlassesSceneCard.kt` | Coordinates state flows, local fast-path interception, vision-keyword detection + adaptive quality profiles, offline Three.js WebGL2 PBR 3D Ray-Ban Meta stage (`assets/glasses_stage.html` served via `WebViewAssetLoader`), quick-prompt chips, and AMOLED Compose UI. |
 
 ## WebSocket Protocol (`v1`)
 

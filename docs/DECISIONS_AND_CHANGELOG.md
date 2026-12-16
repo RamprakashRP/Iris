@@ -4,6 +4,26 @@
 
 ---
 
+## Log Entry #34 — Realistic Three.js WebGL2 PBR 3D Ray-Ban Meta Studio Stage
+**Date:** 2026-12-16  
+**Trigger:** User requested replacing the stylized 2D/3D vector bust & glasses with a realistic, Meta-app-grade 3D Ray-Ban Meta + leather charging case + sculptural mannequin bust (with true side temples, `360°` spin, and hinged arm folding into/out of the box).
+
+### Changes Made
+- Bundled offline Three.js (`android/app/src/main/assets/three.core.js`, `three.module.js`) + `androidx.webkit:webkit:1.12.1` (`WebViewAssetLoader`) in `android/app/build.gradle.kts`.
+- Created `android/app/src/main/assets/glasses_stage.html`:
+  - Procedural softbox studio HDRI (`PMREMGenerator`) for glossy piano-black Wayfarer clearcoat acetate, dark tinted polarized lenses, chrome hinge rivets, camera bezel & privacy LED lighting, and shadow-casting studio pedestal.
+  - Articulated 3D Wayfarer frames with independent left/right Z-staggered hinge pivots (`-1.54` / `+1.49 rad` staggered arm folding), chunky Meta temples with silver accents & ear hooks, hinged camel-espresso pebble-leather charging case with glowing pill LED, and sculpted matte-obsidian anatomical studio head bust.
+  - Interactive pointer-drag 360° inspection + automatic hardware-driven transitions across `In Case (0)` ↔ `Out / Unworn (1)` (`360°` spin + simultaneous temple fold/unfold) ↔ `Wearing (2)`.
+- Rewrote `GlassesSceneCard.kt` to drive `window.irisStage.update(...)` cleanly from live `DonState`, `HingeState`, `ChargingState`, and `btAudioConnected`, keeping optional `Demo` chips tucked behind a collapsible pill.
+- Synchronized `docs/ARCHITECTURE.md`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Offline Three.js WebGL2 + `WebViewAssetLoader`** | Bundled Three.js PBR studio scene (`glasses_stage.html`) | Flat 2D `Canvas` or unbundled online CDN | Delivers genuine PBR clearcoat acetate reflections, real 3D side temples, hinged folding, and studio shadows cleanly at 60fps completely offline inside the APK. |
+
+---
+
 ## Log Entry #33 — True 3D Ray-Ban Meta Projection, 360° Hinged Fold, DAT Live Sensor Detection & Session Timeout Fix
 **Date:** 2026-12-16  
 **Trigger:** User requested live auto-detection across In Case / Out / Wearing, sharper Anime-Editorial 3D styling showing side temples and Ray-Ban Meta details with a 360° rotating hinged fold into/out of the case, eliminating `"Glasses session timed out"` false popups, and investigating Samsung showing 2 installed copies (`User 95 DUAL_APP` / `User 150 Secure Folder`).

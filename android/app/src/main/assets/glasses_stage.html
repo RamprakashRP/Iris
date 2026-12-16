@@ -1,0 +1,708 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #05070c;
+      touch-action: pan-y;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from './three.module.js';
+
+    const state = {
+      targetStage: 0,      // 0 = in case, 1 = removed/floating, 2 = wearing on bust
+      progress: 0,         // continuous smoothed 0..2
+      cameraActive: false,
+      audioLevel: 0,
+      speaking: false,
+      dragYaw: 0,
+      dragPitch: 0,
+      isDragging: false,
+      lastX: 0,
+      lastY: 0,
+    };
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x05070c);
+    scene.fog = new THREE.FogExp2(0x05070c, 0.055);
+
+    const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 40);
+    camera.position.set(1.45, 0.68, 5.4);
+    camera.lookAt(0, -0.05, -0.35);
+
+    // Procedural Studio Softbox Environment (for authentic glossy Ray-Ban acetate reflections)
+    function buildStudioEnv() {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      envScene.background = new THREE.Color(0x090d16);
+
+      const stripMat = (color, intensity) =>
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) });
+
+      // Overhead softbox
+      const topPanel = new THREE.Mesh(new THREE.PlaneGeometry(14, 7), stripMat(0xffffff, 2.4));
+      topPanel.position.set(0, 6.5, 1.5);
+      topPanel.rotation.x = Math.PI / 2;
+      envScene.add(topPanel);
+
+      // Key light strip (upper-left)
+      const keyPanel = new THREE.Mesh(new THREE.PlaneGeometry(6, 9), stripMat(0xe0f2fe, 2.2));
+      keyPanel.position.set(-5.5, 2.2, 4.5);
+      keyPanel.lookAt(0, 0, 0);
+      envScene.add(keyPanel);
+
+      // Cool rim strip (right-rear)
+      const rimPanel = new THREE.Mesh(new THREE.PlaneGeometry(5, 8), stripMat(0x38bdf8, 2.0));
+      rimPanel.position.set(6.0, 2.0, -3.5);
+      rimPanel.lookAt(0, 0, 0);
+      envScene.add(rimPanel);
+
+      // Subtle warm leather fill
+      const fillPanel = new THREE.Mesh(new THREE.PlaneGeometry(8, 4), stripMat(0xfde68a, 0.75));
+      fillPanel.position.set(2.5, -4.5, 4.0);
+      fillPanel.lookAt(0, 0, 0);
+      envScene.add(fillPanel);
+
+      const rt = pmrem.fromScene(envScene, 0.03);
+      pmrem.dispose();
+      return rt.texture;
+    }
+
+    scene.environment = buildStudioEnv();
+
+    // Three-point Studio Lights
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.65);
+    scene.add(hemi);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
+    keyLight.position.set(-3.5, 5.2, 4.5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.bias = -0.0006;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.55);
+    rimLight.position.set(4.2, 2.5, -4.0);
+    scene.add(rimLight);
+
+    const warmFill = new THREE.PointLight(0xf59e0b, 0.9, 10);
+    warmFill.position.set(0, -1.0, 2.2);
+    scene.add(warmFill);
+
+    // Subtle dark reflective studio pedestal floor
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x070a11,
+      roughness: 0.42,
+      metalness: 0.15,
+    });
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(6.5, 64), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -1.72;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Pedestal ambient accent ring
+    const ringGeo = new THREE.RingGeometry(1.42, 1.46, 72);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.2,
+      side: THREE.DoubleSide,
+    });
+    const pedestalRing = new THREE.Mesh(ringGeo, ringMat);
+    pedestalRing.rotation.x = -Math.PI / 2;
+    pedestalRing.position.set(0, -1.71, -0.35);
+    scene.add(pedestalRing);
+
+    // Shared PBR Materials
+    const acetateMat = new THREE.MeshPhysicalMaterial({
+      color: 0x0c0f14,
+      roughness: 0.12,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.65,
+    });
+
+    const lensMat = new THREE.MeshPhysicalMaterial({
+      color: 0x07171c,
+      roughness: 0.04,
+      metalness: 0.12,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      transparent: true,
+      opacity: 0.87,
+      envMapIntensity: 2.0,
+    });
+
+    const chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xdbe2ea,
+      metalness: 0.96,
+      roughness: 0.14,
+      envMapIntensity: 1.5,
+    });
+
+    const camLedMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.15,
+      roughness: 0.2,
+    });
+
+    const statusLedMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.4,
+      roughness: 0.2,
+    });
+
+    // Build Authentic 3D Ray-Ban Meta Wayfarers with Articulated Left/Right Hinge Pivots
+    function buildWayfarerGlasses() {
+      const root = new THREE.Group();
+
+      // Wayfarer Front Frame contour with beveled lens openings
+      const frameShape = new THREE.Shape();
+      frameShape.moveTo(-1.38, 0.36);
+      frameShape.quadraticCurveTo(-1.42, 0.45, -1.24, 0.48);
+      frameShape.lineTo(-0.34, 0.42);
+      frameShape.quadraticCurveTo(-0.14, 0.40, -0.10, 0.25);
+      frameShape.quadraticCurveTo(0.0, 0.32, 0.10, 0.25);
+      frameShape.quadraticCurveTo(0.14, 0.40, 0.34, 0.42);
+      frameShape.lineTo(1.24, 0.48);
+      frameShape.quadraticCurveTo(1.42, 0.45, 1.38, 0.36);
+      frameShape.lineTo(1.27, -0.22);
+      frameShape.bezierCurveTo(1.20, -0.52, 0.90, -0.56, 0.46, -0.52);
+      frameShape.bezierCurveTo(0.24, -0.49, 0.17, -0.22, 0.13, 0.04);
+      frameShape.quadraticCurveTo(0.0, 0.14, -0.13, 0.04);
+      frameShape.bezierCurveTo(-0.17, -0.22, -0.24, -0.49, -0.46, -0.52);
+      frameShape.bezierCurveTo(-0.90, -0.56, -1.20, -0.52, -1.27, -0.22);
+      frameShape.closePath();
+
+      function makeLensHole(sign) {
+        const p = new THREE.Path();
+        const innerX = 0.22 * sign;
+        const outerX = 1.15 * sign;
+        const midX = (innerX + outerX) * 0.5;
+        if (sign < 0) {
+          p.moveTo(outerX, 0.33);
+          p.lineTo(innerX, 0.26);
+          p.quadraticCurveTo(0.23 * sign, -0.26, 0.46 * sign, -0.37);
+          p.bezierCurveTo(midX, -0.41, 1.07 * sign, -0.39, 1.13 * sign, -0.14);
+          p.closePath();
+        } else {
+          p.moveTo(innerX, 0.26);
+          p.lineTo(outerX, 0.33);
+          p.lineTo(1.13 * sign, -0.14);
+          p.bezierCurveTo(1.07 * sign, -0.39, midX, -0.41, 0.46 * sign, -0.37);
+          p.quadraticCurveTo(0.23 * sign, -0.26, innerX, 0.26);
+          p.closePath();
+        }
+        return p;
+      }
+      frameShape.holes.push(makeLensHole(-1));
+      frameShape.holes.push(makeLensHole(1));
+
+      const frameGeo = new THREE.ExtrudeGeometry(frameShape, {
+        depth: 0.09,
+        bevelEnabled: true,
+        bevelThickness: 0.032,
+        bevelSize: 0.025,
+        bevelSegments: 5,
+        curveSegments: 24,
+      });
+      frameGeo.center();
+      const frameMesh = new THREE.Mesh(frameGeo, acetateMat);
+      frameMesh.castShadow = true;
+      root.add(frameMesh);
+
+      // Left & Right Polarized Lenses
+      for (const sign of [-1, 1]) {
+        const lShape = new THREE.Shape();
+        const innerX = 0.21 * sign;
+        const outerX = 1.16 * sign;
+        const midX = (innerX + outerX) * 0.5;
+        if (sign > 0) {
+          lShape.moveTo(outerX, 0.34);
+          lShape.lineTo(innerX, 0.27);
+          lShape.quadraticCurveTo(0.22 * sign, -0.27, 0.46 * sign, -0.38);
+          lShape.bezierCurveTo(midX, -0.42, 1.08 * sign, -0.40, 1.14 * sign, -0.14);
+          lShape.closePath();
+        } else {
+          lShape.moveTo(innerX, 0.27);
+          lShape.lineTo(outerX, 0.34);
+          lShape.lineTo(1.14 * sign, -0.14);
+          lShape.bezierCurveTo(1.08 * sign, -0.40, midX, -0.42, 0.46 * sign, -0.38);
+          lShape.quadraticCurveTo(0.22 * sign, -0.27, innerX, 0.27);
+          lShape.closePath();
+        }
+        const lGeo = new THREE.ExtrudeGeometry(lShape, {
+          depth: 0.028,
+          bevelEnabled: true,
+          bevelThickness: 0.01,
+          bevelSize: 0.008,
+          bevelSegments: 2,
+          curveSegments: 20,
+        });
+        const lMesh = new THREE.Mesh(lGeo, lensMat);
+        lMesh.position.set(0, 0.02, -0.015);
+        root.add(lMesh);
+      }
+
+      // Signature Silver Ray-Ban Dual Rivet Pins + Camera Bezel (Left) + Privacy LED (Right)
+      const camHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.095, 0.05, 28), chromeMat);
+      camHousing.rotation.x = Math.PI / 2;
+      camHousing.position.set(-1.24, 0.33, 0.07);
+      root.add(camHousing);
+
+      const camGlass = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.055, 24), camLedMat);
+      camGlass.rotation.x = Math.PI / 2;
+      camGlass.position.set(-1.24, 0.33, 0.072);
+      root.add(camGlass);
+
+      const ledHousing = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.084, 0.05, 28), chromeMat);
+      ledHousing.rotation.x = Math.PI / 2;
+      ledHousing.position.set(1.24, 0.33, 0.07);
+      root.add(ledHousing);
+
+      const ledCore = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.054, 24), statusLedMat);
+      ledCore.rotation.x = Math.PI / 2;
+      ledCore.position.set(1.24, 0.33, 0.072);
+      root.add(ledCore);
+
+      // Articulated Left & Right Meta Temples (Side Arms with Touchbar + Curved Ear Tips)
+      function buildTemple(isLeft) {
+        const sign = isLeft ? -1 : 1;
+        const pivot = new THREE.Group();
+        // Slight vertical/depth stagger at hinge so folded arms nest behind lenses cleanly without z-fighting
+        pivot.position.set(1.33 * sign, isLeft ? 0.25 : 0.23, isLeft ? -0.05 : -0.14);
+
+        // Side profile drawn in (z-along -> X, y-height -> Y), extruded along arm thickness
+        const armProfile = new THREE.Shape();
+        armProfile.moveTo(0, 0.13);
+        armProfile.lineTo(1.25, 0.09);
+        armProfile.quadraticCurveTo(1.62, 0.07, 1.78, -0.18);
+        armProfile.lineTo(1.92, -0.44);
+        armProfile.quadraticCurveTo(1.96, -0.52, 1.85, -0.52);
+        armProfile.lineTo(1.70, -0.26);
+        armProfile.quadraticCurveTo(1.56, -0.05, 1.24, -0.05);
+        armProfile.lineTo(0, -0.11);
+        armProfile.closePath();
+
+        const armGeo = new THREE.ExtrudeGeometry(armProfile, {
+          depth: 0.068,
+          bevelEnabled: true,
+          bevelThickness: 0.022,
+          bevelSize: 0.018,
+          bevelSegments: 4,
+          curveSegments: 16,
+        });
+        armGeo.translate(0, 0, -0.034);
+        const armMesh = new THREE.Mesh(armGeo, acetateMat);
+        // Rotate arm profile so +X of profile points along -Z backward into depth
+        armMesh.rotation.y = Math.PI / 2;
+        armMesh.castShadow = true;
+        pivot.add(armMesh);
+
+        // Chrome hinge barrel + Meta temple signature silver accent stripe on outer side
+        const hingeCyl = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.18, 16), chromeMat);
+        hingeCyl.position.set(-0.02 * sign, 0.0, 0.0);
+        pivot.add(hingeCyl);
+
+        const templeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.048, 0.42), chromeMat);
+        templeStripe.position.set(0.058 * sign, 0.015, -0.34);
+        pivot.add(templeStripe);
+
+        // Subtle speaker grille slot under arm
+        const grille = new THREE.Mesh(
+          new THREE.BoxGeometry(0.042, 0.015, 0.22),
+          new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 }),
+        );
+        grille.position.set(0, -0.095, -0.65);
+        pivot.add(grille);
+
+        root.add(pivot);
+        return pivot;
+      }
+
+      const leftArmPivot = buildTemple(true);
+      const rightArmPivot = buildTemple(false);
+
+      return { root, leftArmPivot, rightArmPivot };
+    }
+
+    // Build Sculpted Pebble-Leather Ray-Ban Meta Charging Case with Hinged Upper Lid
+    function buildChargingCase() {
+      const group = new THREE.Group();
+
+      const leatherMat = new THREE.MeshPhysicalMaterial({
+        color: 0x4b2c1a,
+        roughness: 0.76,
+        metalness: 0.04,
+        sheen: 0.45,
+        sheenRoughness: 0.6,
+        sheenColor: new THREE.Color(0x8c5c3e),
+      });
+
+      const velvetMat = new THREE.MeshStandardMaterial({
+        color: 0x0d1118,
+        roughness: 0.94,
+        metalness: 0.02,
+      });
+
+      const caseLedMat = new THREE.MeshStandardMaterial({
+        color: 0xfbbf24,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.4,
+        roughness: 0.2,
+      });
+
+      function roundedCapsuleShape(w, d, r) {
+        const s = new THREE.Shape();
+        const hw = w / 2;
+        const hd = d / 2;
+        s.moveTo(-hw + r, -hd);
+        s.lineTo(hw - r, -hd);
+        s.quadraticCurveTo(hw, -hd, hw, -hd + r);
+        s.lineTo(hw, hd - r);
+        s.quadraticCurveTo(hw, hd, hw - r, hd);
+        s.lineTo(-hw + r, hd);
+        s.quadraticCurveTo(-hw, hd, -hw, hd - r);
+        s.lineTo(-hw, -hd + r);
+        s.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+        return s;
+      }
+
+      // Lower leather shell
+      const baseGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(3.25, 1.52, 0.42), {
+        depth: 0.56,
+        bevelEnabled: true,
+        bevelThickness: 0.14,
+        bevelSize: 0.12,
+        bevelSegments: 5,
+      });
+      baseGeo.rotateX(Math.PI / 2);
+      const baseMesh = new THREE.Mesh(baseGeo, leatherMat);
+      baseMesh.position.y = -0.18;
+      baseMesh.castShadow = true;
+      baseMesh.receiveShadow = true;
+      group.add(baseMesh);
+
+      // Dark interior velvet cradle plate
+      const cradleGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(2.96, 1.24, 0.34), {
+        depth: 0.08,
+        bevelEnabled: false,
+      });
+      cradleGeo.rotateX(Math.PI / 2);
+      const cradleMesh = new THREE.Mesh(cradleGeo, velvetMat);
+      cradleMesh.position.y = -0.12;
+      group.add(cradleMesh);
+
+      // Center brass/chrome Meta charging bridge inside cradle
+      const chargeBridge = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.26), chromeMat);
+      chargeBridge.position.set(0, -0.06, 0.24);
+      group.add(chargeBridge);
+
+      // Hinged Upper Lid Group pivoted at back edge
+      const lidPivot = new THREE.Group();
+      lidPivot.position.set(0, -0.16, -0.78);
+
+      const lidGeo = new THREE.ExtrudeGeometry(roundedCapsuleShape(3.26, 1.54, 0.42), {
+        depth: 0.38,
+        bevelEnabled: true,
+        bevelThickness: 0.14,
+        bevelSize: 0.12,
+        bevelSegments: 5,
+      });
+      lidGeo.rotateX(Math.PI / 2);
+      const lidMesh = new THREE.Mesh(lidGeo, leatherMat);
+      lidMesh.position.set(0, 0.48, 0.78);
+      lidMesh.castShadow = true;
+      lidPivot.add(lidMesh);
+
+      // Front metallic Ray-Ban button clasp + glowing LED pill on lid front
+      const clasp = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.04, 24), chromeMat);
+      clasp.rotation.x = Math.PI / 2;
+      clasp.position.set(0, 0.08, 1.65);
+      lidPivot.add(clasp);
+
+      const ledPill = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.048, 20), caseLedMat);
+      ledPill.rotation.x = Math.PI / 2;
+      ledPill.position.set(0, 0.08, 1.652);
+      lidPivot.add(ledPill);
+
+      group.add(lidPivot);
+      return { group, lidPivot, caseLedMat };
+    }
+
+    // Build Sculpted Matte-Obsidian Industrial Design Human Head Bust (Real 3D anatomy, zero cartoon)
+    function buildStudioBust() {
+      const bustGroup = new THREE.Group();
+      const bustMat = new THREE.MeshPhysicalMaterial({
+        color: 0x1c2432,
+        roughness: 0.48,
+        metalness: 0.14,
+        clearcoat: 0.18,
+        clearcoatRoughness: 0.45,
+        transparent: true,
+        opacity: 0,
+      });
+
+      // Subdivided sphere sculpted parametrically into cranial crown, brow ridge, nose bridge, jaw, & cheekbones
+      const headGeo = new THREE.SphereGeometry(1.0, 56, 44);
+      const pos = headGeo.attributes.position;
+      const v = new THREE.Vector3();
+
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        let x = v.x * 0.96;
+        let y = v.y * 1.24;
+        let z = v.z * 1.08;
+
+        // Taper lower half toward refined anatomical jaw & chin
+        if (y < 0.05) {
+          const jt = Math.min(1, (-y + 0.05) / 1.25);
+          x *= 1.0 - jt * 0.36;
+          if (z < 0) z *= 1.0 - jt * 0.25;
+        }
+        // Flatten temples slightly
+        if (Math.abs(x) > 0.6 && y > -0.35 && y < 0.55) {
+          x *= 0.94;
+        }
+        // Subtle brow arch & nose bridge ridge facing +Z
+        if (z > 0.15) {
+          const browFactor = Math.exp(-Math.pow((y - 0.32) / 0.18, 2)) * Math.exp(-Math.pow(x / 0.65, 2));
+          z += browFactor * 0.11;
+
+          const noseBridge = Math.exp(-Math.pow(x / 0.13, 2)) * Math.exp(-Math.pow((y + 0.04) / 0.30, 2));
+          z += noseBridge * 0.24;
+
+          const eyeRecess =
+            (Math.exp(-Math.pow((x - 0.36) / 0.20, 2)) + Math.exp(-Math.pow((x + 0.36) / 0.20, 2))) *
+            Math.exp(-Math.pow((y - 0.14) / 0.14, 2));
+          z -= eyeRecess * 0.09;
+
+          const chinSculpt = Math.exp(-Math.pow(x / 0.26, 2)) * Math.exp(-Math.pow((y + 0.96) / 0.22, 2));
+          z += chinSculpt * 0.14;
+        }
+
+        pos.setXYZ(i, x, y, z);
+      }
+      headGeo.computeVertexNormals();
+      const headMesh = new THREE.Mesh(headGeo, bustMat);
+      headMesh.position.set(0, -0.02, -0.96);
+      headMesh.castShadow = true;
+      bustGroup.add(headMesh);
+
+      // Subtle sculpted neck & collarbone base
+      const neckPts = [
+        new THREE.Vector2(0.46, -0.78),
+        new THREE.Vector2(0.42, -1.20),
+        new THREE.Vector2(0.55, -1.48),
+        new THREE.Vector2(1.25, -1.72),
+      ];
+      const neckGeo = new THREE.LatheGeometry(neckPts, 44);
+      const neckMesh = new THREE.Mesh(neckGeo, bustMat);
+      neckMesh.position.set(0, -0.02, -1.10);
+      bustGroup.add(neckMesh);
+
+      // Subtle ear contours aligning naturally under Ray-Ban Meta temple ear hooks
+      for (const s of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.SphereGeometry(0.16, 20, 16), bustMat);
+        ear.scale.set(0.45, 1.35, 0.85);
+        ear.position.set(0.96 * s, -0.14, -1.16);
+        bustGroup.add(ear);
+      }
+
+      return { bustGroup, bustMat };
+    }
+
+    const glasses = buildWayfarerGlasses();
+    const caseObj = buildChargingCase();
+    const bustObj = buildStudioBust();
+
+    // Parent group aligned so portrait and glasses rotate harmoniously
+    const heroPivot = new THREE.Group();
+    scene.add(heroPivot);
+    heroPivot.add(bustObj.bustGroup);
+    heroPivot.add(caseObj.group);
+    heroPivot.add(glasses.root);
+
+    caseObj.group.position.set(0, -0.84, -0.15);
+
+    // Touch drag to inspect glasses from any angle cleanly
+    const dom = renderer.domElement;
+    dom.addEventListener('pointerdown', (e) => {
+      state.isDragging = true;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (!state.isDragging) return;
+      const dx = e.clientX - state.lastX;
+      const dy = e.clientY - state.lastY;
+      state.lastX = e.clientX;
+      state.lastY = e.clientY;
+      state.dragYaw += dx * 0.012;
+      state.dragPitch = Math.max(-0.45, Math.min(0.45, state.dragPitch + dy * 0.008));
+    });
+    window.addEventListener('pointerup', () => {
+      state.isDragging = false;
+    });
+
+    window.irisStage = {
+      update(payload) {
+        if (!payload) return;
+        if (typeof payload.stage === 'number') state.targetStage = payload.stage;
+        if (typeof payload.cameraActive === 'boolean') state.cameraActive = payload.cameraActive;
+        if (typeof payload.audioLevel === 'number') state.audioLevel = payload.audioLevel;
+        if (typeof payload.speaking === 'boolean') state.speaking = payload.speaking;
+      },
+    };
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta());
+      const t = clock.elapsedTime;
+
+      // Smoothly move state.progress toward state.targetStage (0..2)
+      const diff = state.targetStage - state.progress;
+      if (Math.abs(diff) > 0.001) {
+        const speed = 0.85; // ~1.15s per full stage transition so 360 spin + fold reads fluidly
+        const step = Math.sign(diff) * Math.min(Math.abs(diff), dt * speed);
+        state.progress += step;
+      } else {
+        state.progress = state.targetStage;
+      }
+
+      if (!state.isDragging) {
+        state.dragYaw *= Math.pow(0.08, dt);
+        state.dragPitch *= Math.pow(0.08, dt);
+      }
+
+      const p = state.progress; // 0 = In Case, 1 = Removed/Floating, 2 = Wearing on Bust
+      const caseT = Math.min(1, Math.max(0, p));       // 0..1
+      const wearT = Math.min(1, Math.max(0, p - 1));   // 0..1
+
+      // Ease curves
+      const smoothCase = caseT * caseT * (3 - 2 * caseT);
+      const smoothWear = wearT * wearT * (3 - 2 * wearT);
+
+      // 1) Leather Charging Case Lid + Visibility
+      // Lid swings open fast as glasses rise out (0 -> 0.55), stays visible while p < 1.35
+      const lidOpenFactor = Math.min(1, Math.max(0, (caseT - 0.03) / 0.45));
+      caseObj.lidPivot.rotation.x = -lidOpenFactor * 1.68;
+
+      const caseSink = smoothWear * 2.4;
+      caseObj.group.position.y = -0.84 - caseSink;
+      caseObj.group.scale.setScalar(Math.max(0.001, 1 - smoothWear * 0.85));
+      caseObj.group.visible = wearT < 0.96;
+
+      // Charging LED amber pulse inside case
+      const caseLedPulse = 0.9 + Math.sin(t * 3.0) * 0.5;
+      caseObj.caseLedMat.emissiveIntensity = caseLedPulse;
+      caseObj.caseLedMat.emissive.setHex(p < 0.35 ? 0xf59e0b : 0x34d399);
+
+      // 2) Hinged Temple Arms Folding INWARD across bridge (left = -theta, right = +theta)
+      // Folds cleanly between p = 0.14..0.86 while rotating 360 deg
+      const foldT = 1 - Math.min(1, Math.max(0, (p - 0.14) / 0.72));
+      glasses.leftArmPivot.rotation.y = -foldT * 1.54;
+      glasses.rightArmPivot.rotation.y = foldT * 1.49;
+
+      // 3) 360-degree Y Spin between In Case (0) <-> Removed (1)
+      const spinAngle = (1 - smoothCase) * (Math.PI * 2);
+      const floatSpinSway = (1 - smoothWear) * caseT * Math.sin(t * 0.75) * 0.36;
+      const baseHeroYaw = -0.34 + floatSpinSway + state.dragYaw;
+
+      glasses.root.rotation.y = spinAngle;
+      glasses.root.rotation.x = (1 - smoothCase) * 0.22 - Math.sin(smoothWear * Math.PI) * 0.12;
+
+      // Vertical & Depth flight trajectory: In Case (0) -> Hovering Above Case (1) -> On Bust Nose Bridge (2)
+      const dockY = -0.82;
+      const floatY = 0.32 + Math.sin(t * 1.6) * 0.045 * (1 - smoothWear * 0.75);
+      const wearY = 0.11;
+      const glassesY =
+        p <= 1
+          ? dockY + (floatY - dockY) * smoothCase
+          : floatY + (wearY - floatY) * smoothWear + Math.sin(smoothWear * Math.PI) * 0.38;
+
+      const dockZ = -0.05;
+      const floatZ = 0.22;
+      const wearZ = 0.04;
+      const glassesZ =
+        p <= 1
+          ? dockZ + (floatZ - dockZ) * smoothCase
+          : floatZ + (wearZ - floatZ) * smoothWear;
+
+      const glassesScale =
+        p <= 1
+          ? 0.72 + (1.02 - 0.72) * smoothCase
+          : 1.02 + (0.94 - 1.02) * smoothWear;
+
+      glasses.root.position.set(0, glassesY, glassesZ);
+      glasses.root.scale.setScalar(glassesScale);
+
+      // 4) Realistic Studio Mannequin Bust visibility & arrival
+      bustObj.bustGroup.visible = wearT > 0.01;
+      bustObj.bustMat.opacity = smoothWear;
+      bustObj.bustGroup.position.y = (1 - smoothWear) * -0.55;
+
+      // Subtle interactive hero rotation
+      heroPivot.rotation.y = baseHeroYaw;
+      heroPivot.rotation.x = state.dragPitch;
+
+      // 5) Hardware Camera + Voice Reactive LED Glows
+      const pulse = 0.55 + Math.sin(t * 4.5) * 0.45;
+      camLedMat.emissiveIntensity = state.cameraActive ? 1.8 + pulse * 1.4 : 0.2;
+      statusLedMat.emissive.setHex(state.cameraActive ? 0xfb7185 : 0x38bdf8);
+      statusLedMat.emissiveIntensity = state.cameraActive
+        ? 1.5 + pulse
+        : 0.35 + state.audioLevel * 2.0 + (state.speaking ? 1.1 : 0);
+
+      pedestalRing.material.opacity = 0.14 + state.audioLevel * 0.35 + (state.cameraActive ? 0.18 : 0);
+      pedestalRing.material.color.setHex(
+        state.cameraActive ? 0xfb7185 : p >= 1.5 ? 0x34d399 : p >= 0.5 ? 0x38bdf8 : 0xf59e0b,
+      );
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (w > 0 && h > 0) {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h);
+      }
+    });
+
+    animate();
+  </script>
+</body>
+</html>
