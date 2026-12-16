@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
 import com.ramprakash.iris.audio.AudioUiState
+import com.ramprakash.iris.audio.FastPathResult
 import com.ramprakash.iris.audio.IrisAudioController
 import com.ramprakash.iris.audio.ListenMode
+import com.ramprakash.iris.audio.LocalFastPath
 import com.ramprakash.iris.network.BridgeEvent
 import com.ramprakash.iris.network.BridgeStatus
 import com.ramprakash.iris.network.ConnectionState
@@ -17,6 +19,7 @@ import com.ramprakash.iris.network.IrisBridgeClient
 import com.ramprakash.iris.service.IrisForegroundService
 import com.ramprakash.iris.wearables.GlassesStatus
 import com.ramprakash.iris.wearables.GlassesTrigger
+import com.ramprakash.iris.wearables.VisionQualityProfile
 import com.ramprakash.iris.wearables.WearablesManager
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +33,7 @@ data class ChatMessage(
     val fromUser: Boolean,
     val text: String,
     val hadImage: Boolean = false,
+    val metaLabel: String? = null,
 )
 
 data class IrisUiState(
@@ -82,6 +86,10 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
             "take a picture",
             "glasses camera",
         ).map { Regex("""\b${Regex.escape(it)}\b""") }
+    private val HIGH_DETAIL_VISION_REGEX =
+        Regex(
+            """\b(?:read|menu|label|code|sign|price|receipt|ingredients|serial|text|zoom|small|number|document|page|nutrition|nutritional|calories)\b""",
+        )
     private val QUICK_CAPTURE_PREFIXES =
         listOf(
             "save this",
@@ -118,6 +126,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
   private var messageSeq = 0L
   private var forceVisionNextUtterance = false
   private var buttonSessionArmedOnce = false
+  private var lastAssistantReply: String? = null
   private var requestWearablesPermission: (suspend (Permission) -> PermissionStatus)? = null
 
   init {
@@ -170,8 +179,9 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
       bridge.events.collect { event ->
         when (event) {
           is BridgeEvent.Reply -> {
+            lastAssistantReply = event.text
             _uiState.update { it.copy(isSending = false, bannerError = null) }
-            appendMessage(fromUser = false, text = event.text, hadImage = false)
+            appendMessage(fromUser = false, text = event.text, hadImage = false, metaLabel = event.metaLabel)
             val expectFollowUp =
                 _uiState.value.autoFollowUpEnabled && event.text.trimEnd().endsWith("?")
             audio.speak(event.text, expectFollowUp = expectFollowUp)
@@ -311,10 +321,36 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   private fun handleUserTranscript(transcript: String) {
+    val forcedVision = forceVisionNextUtterance
+    val fastPath =
+        LocalFastPath.tryHandle(
+            context = getApplication(),
+            rawTranscript = transcript,
+            lastAssistantReply = lastAssistantReply,
+            forceVision = forcedVision,
+        )
+    if (fastPath != null) {
+      forceVisionNextUtterance = false
+      when (fastPath) {
+        FastPathResult.Interrupt -> interrupt()
+        is FastPathResult.LocalReply -> {
+          appendMessage(fromUser = true, text = transcript, hadImage = false)
+          appendMessage(
+              fromUser = false,
+              text = fastPath.text,
+              hadImage = false,
+              metaLabel = "phone-fast · 0 tok",
+          )
+          audio.speak(fastPath.text, expectFollowUp = false)
+        }
+      }
+      return
+    }
+
     val quickCapture = isQuickCapture(transcript)
     val lower = transcript.lowercase(Locale.US)
     val wantsVision =
-        forceVisionNextUtterance ||
+        forcedVision ||
             shouldAttachVision(transcript) ||
             (quickCapture &&
                 (lower.contains("this") ||
@@ -322,6 +358,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
                     lower.contains("capture") ||
                     lower.contains("picture")))
     forceVisionNextUtterance = false
+    val visionProfile = selectVisionProfile(lower)
 
     viewModelScope.launch {
       _uiState.update { it.copy(isSending = true, bannerError = null) }
@@ -329,7 +366,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
       val jpeg =
           if (wantsVision) {
             val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
-            wearables.captureSnapshotJpeg { requester(Permission.CAMERA) }
+            wearables.captureSnapshotJpeg(profile = visionProfile) { requester(Permission.CAMERA) }
           } else {
             null
           }
@@ -349,7 +386,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
           if (quickCapture) {
             bridge.sendCapture(transcript, jpeg)
           } else {
-            bridge.sendQuery(transcript, jpeg)
+            bridge.sendQuery(transcript, jpeg, visionProfile.label)
           }
       if (!sent) {
         _uiState.update {
@@ -358,6 +395,13 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
       }
     }
   }
+
+  private fun selectVisionProfile(lowerTranscript: String): VisionQualityProfile =
+      if (HIGH_DETAIL_VISION_REGEX.containsMatchIn(lowerTranscript)) {
+        VisionQualityProfile.HIGH_DETAIL
+      } else {
+        VisionQualityProfile.STANDARD
+      }
 
   private fun isQuickCapture(text: String): Boolean {
     val lower = text.trim().lowercase(Locale.US)
@@ -369,11 +413,18 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
     return VISION_PHRASE_PATTERNS.any { it.containsMatchIn(lower) }
   }
 
-  private fun appendMessage(fromUser: Boolean, text: String, hadImage: Boolean) {
+  private fun appendMessage(
+      fromUser: Boolean,
+      text: String,
+      hadImage: Boolean,
+      metaLabel: String? = null,
+  ) {
     messageSeq += 1
     _uiState.update { state ->
       state.copy(
-          messages = (state.messages + ChatMessage(messageSeq, fromUser, text, hadImage)).takeLast(40),
+          messages =
+              (state.messages + ChatMessage(messageSeq, fromUser, text, hadImage, metaLabel))
+                  .takeLast(40),
       )
     }
   }

@@ -30,11 +30,12 @@ Iris (**Project 1**) is intentionally built as a decoupled **hardware I/O bridge
 | Component | Responsibility |
 |---|---|
 | `MainActivity.kt` | Requests Android runtime permissions (`BLUETOOTH_CONNECT`, `RECORD_AUDIO`, `POST_NOTIFICATIONS`) and handles `Wearables.RequestPermissionContract` for glasses camera access. |
-| `wearables/WearablesManager.kt` | Initializes Meta DAT `1.1.1`, tracks registration & device compatibility, provides `MockDeviceKit` toggle, runs `DeviceSession` -> `Camera` (`compressVideo = true`) on demand, fixes EXIF orientation on captured photos, compresses JPEG (max `1024px`, `82%`), and auto-shuts down the camera after 20s idle. |
-| `audio/IrisAudioController.kt` | Routes Bluetooth SCO when glasses are active, drives `SpeechRecognizer` (`Push-to-Talk`, `Wake Word`, `Always Listen`), plays notification chimes, and speaks replies with Android `TextToSpeech` (with instant stop/interrupt). |
+| `wearables/WearablesManager.kt` | Initializes Meta DAT `1.1.1`, tracks registration & device compatibility, provides `MockDeviceKit` toggle, runs `DeviceSession` -> `Camera` (`compressVideo = true`) on demand, fixes EXIF orientation on captured photos, adaptively scales/compresses JPEG (`768px@70%` standard vs `1280px@85%` OCR/detail), and auto-shuts down the camera after 20s idle. |
+| `audio/IrisAudioController.kt` | Routes Bluetooth SCO when glasses are active, drives epoch/session-guarded direct-mic `SpeechRecognizer` (`Tap / Button`, `Hey Iris` 1-breath & 2-step, `Hands-Free`), plays stream-aware glasses chimes, and speaks replies with Android `TextToSpeech`. |
+| `audio/LocalFastPath.kt` | Deterministic zero-token device command router handling `stop`, `repeat`, `time`, `date`, `battery`, `timer`, and `alarm` intents locally in ~1ms before WebSocket dispatch. |
 | `service/IrisForegroundService.kt` | Runs a `connectedDevice\|microphone` foreground service with partial wake lock so Iris stays alive when the Samsung S26 Ultra is locked in a pocket. |
 | `network/IrisBridgeClient.kt` | OkHttp WebSocket client with Home LAN + Away Tailscale host alternation, URL sanitization, Bearer token header, and auto-reconnect. |
-| `ui/IrisViewModel.kt` & `IrisScreen.kt` | Coordinates state flows, vision-keyword detection (`"this"`, `"look"`, `"read"`, etc.), settings persistence, and Jetpack Compose Material 3 UI. |
+| `ui/IrisViewModel.kt` & `IrisScreen.kt` | Coordinates state flows, local fast-path interception, vision-keyword detection (`"this"`, `"look"`, `"read"`, etc.) + adaptive quality profile selection, settings persistence, and Jetpack Compose Material 3 UI with per-reply token/latency badges. |
 
 ## WebSocket Protocol (`v1`)
 
@@ -49,6 +50,7 @@ Auth Header: `Authorization: Bearer <token>`
   "text": "What am I looking at?",
   "mimeType": "image/jpeg",
   "imageBase64": "<optional base64 JPEG>",
+  "visionProfile": "768px@70%",
   "timestamp": 1797246000000
 }
 ```
@@ -68,7 +70,13 @@ Auth Header: `Authorization: Bearer <token>`
 {
   "type": "reply",
   "id": "uuid",
-  "text": "You are looking at a mechanical keyboard on your desk."
+  "text": "You are looking at a mechanical keyboard on your desk.",
+  "meta": {
+    "tier": "lite",
+    "model": "gemini-3.5-flash-lite",
+    "totalTokens": 248,
+    "latencyMs": 612
+  }
 }
 ```
 ```json
@@ -81,6 +89,13 @@ Auth Header: `Authorization: Bearer <token>`
 
 ## Module 2 Design Notes
 - **Hardware Button Triggers (`mwdat-inputs`):** `WearablesManager` attaches `InputsConfiguration(CAPTURE_BUTTON, CAPTOUCH, ACTION_BUTTON)` once `DeviceSessionState.STARTED` is reached, mapping `DOUBLE_PRESS` (or two `SHORT_PRESS` events within 420ms) to `TALK_WITH_VISION`, single `SHORT_PRESS` to `TALK`, and `Back`/`Button` to `INTERRUPT`. Capability denial in Developer Center degrades gracefully.
-- **Native 16kHz PCM Audio (`AudioCodec.PCM`):** Optional `audioStream` collector runs on `Dispatchers.IO` before `stream.start()` and cancels before `camera.close()`, feeding `IrisAudioController`'s local VAD gate.
-- **Silent Local VAD + Follow-Up Window:** `IrisAudioController` uses an adaptive RMS noise-floor VAD thread (`16kHz` mono) in `WAKE_WORD` and `CONTINUOUS` modes so `SpeechRecognizer` only starts on speech onset (eliminating idle restart beeps), and re-opens the mic when a spoken reply ends with `?`.
+- **Native 16kHz PCM Audio (`AudioCodec.PCM`):** Optional `audioStream` collector runs on `Dispatchers.IO` before `stream.start()` and cancels before `camera.close()`, keeping PCM telemetry decoupled from direct-mic `SpeechRecognizer` so full spoken queries never truncate.
+- **Follow-Up Window & Quick Capture:** Re-opens the mic cleanly after `?` replies when Auto Follow-Up is enabled, and writes *"Note to self: ..."* / *"Save this"* captures under `bridge-server/captures/`.
 - **Why Compressed Camera Stream + 20s Idle Sleep?** Meta's Android DAT SDK pauses uncompressed (`compressVideo = false`) streams when backgrounded; compressed streams survive lock screen, while 20s idle sleep preserves Gen 2 battery.
+
+## Module 3 Design Notes — Cost & Latency Optimization
+- **Zero-Token Local Fast-Path (`LocalFastPath.kt` + `optimizer.mjs`):** `stop`, `repeat`, time/date, battery % status, timers, alarms, and bridge usage queries resolve deterministically without calling Gemini.
+- **Tiered Model Router & Output Budgeting (`optimizer.mjs`):** Routes routine queries to `gemini-3.5-flash-lite` (`maxOutputTokens: 140`) and escalates dense OCR (`1280px@85%`) or complex multi-step queries to `gemini-3.5-flash` (`maxOutputTokens: 360`), falling back seamlessly if a tier is unavailable or rate-limited.
+- **Adaptive Vision Resolution (`WearablesManager.kt`):** Sends `768px@70%` JPEG by default for scenes and upgrades to `1280px@85%` only when detail/reading keywords match.
+- **Rolling Digest & Context Caching (`RollingContextManager` / `ContextCacheManager`):** Keeps the last 4 turns verbatim while folding older turns into a compact text digest, and automatically activates Gemini `cachedContents` when `profile.txt` + instructions exceed ~1,200 tokens.
+- **Telemetry Dashboard (`telemetry.mjs`):** Serves live per-query/daily token, cost, tier-mix, and latency analytics at `http://localhost:8765/` and `/api/telemetry`.

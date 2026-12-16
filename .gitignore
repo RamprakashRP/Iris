@@ -21,6 +21,8 @@ bridge-server/node_modules/
 bridge-server/.env
 bridge-server/.bridge-token
 bridge-server/captures/
+bridge-server/telemetry.json
+bridge-server/profile.txt
 npm-debug.log*
 
 # OS / Editor

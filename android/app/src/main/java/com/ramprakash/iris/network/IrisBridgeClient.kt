@@ -35,7 +35,7 @@ data class BridgeStatus(
 )
 
 sealed interface BridgeEvent {
-  data class Reply(val text: String) : BridgeEvent
+  data class Reply(val text: String, val metaLabel: String? = null) : BridgeEvent
 
   data class ServerError(val message: String) : BridgeEvent
 }
@@ -108,12 +108,21 @@ class IrisBridgeClient(
     }
   }
 
-  fun sendQuery(text: String, imageJpeg: ByteArray?): Boolean = sendPayload("query", text, imageJpeg)
+  fun sendQuery(
+      text: String,
+      imageJpeg: ByteArray?,
+      visionProfile: String? = null,
+  ): Boolean = sendPayload("query", text, imageJpeg, visionProfile)
 
   fun sendCapture(text: String, imageJpeg: ByteArray?): Boolean =
-      sendPayload("capture", text, imageJpeg)
+      sendPayload("capture", text, imageJpeg, visionProfile = null)
 
-  private fun sendPayload(type: String, text: String, imageJpeg: ByteArray?): Boolean {
+  private fun sendPayload(
+      type: String,
+      text: String,
+      imageJpeg: ByteArray?,
+      visionProfile: String?,
+  ): Boolean {
     val ws = webSocket ?: return false
     val json =
         JSONObject().apply {
@@ -124,6 +133,9 @@ class IrisBridgeClient(
           if (imageJpeg != null) {
             put("mimeType", "image/jpeg")
             put("imageBase64", Base64.encodeToString(imageJpeg, Base64.NO_WRAP))
+            if (!visionProfile.isNullOrBlank()) {
+              put("visionProfile", visionProfile)
+            }
           }
         }
     return ws.send(json.toString())
@@ -192,7 +204,21 @@ class IrisBridgeClient(
             "reply" -> {
               val replyText = obj.optString("text")
               if (replyText.isNotBlank()) {
-                _events.tryEmit(BridgeEvent.Reply(replyText))
+                val meta = obj.optJSONObject("meta")
+                val metaLabel =
+                    meta?.let { m ->
+                      val tier = m.optString("tier", "")
+                      val tokens = m.optInt("totalTokens", -1)
+                      val ms = m.optLong("latencyMs", -1L)
+                      buildList {
+                            if (tier.isNotBlank()) add(tier)
+                            if (tokens >= 0) add("${tokens} tok")
+                            if (ms >= 0) add("${ms}ms")
+                          }
+                          .joinToString(" · ")
+                          .ifBlank { null }
+                    }
+                _events.tryEmit(BridgeEvent.Reply(replyText, metaLabel))
               }
             }
             "error" -> {

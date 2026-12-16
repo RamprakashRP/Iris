@@ -59,6 +59,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+enum class VisionQualityProfile(
+    val maxDim: Int,
+    val jpegQuality: Int,
+    val label: String,
+) {
+  STANDARD(maxDim = 768, jpegQuality = 70, label = "768px@70%"),
+  HIGH_DETAIL(maxDim = 1280, jpegQuality = 85, label = "1280px@85%"),
+}
+
 enum class GlassesTrigger {
   TALK,
   TALK_WITH_VISION,
@@ -101,8 +110,6 @@ class WearablesManager(
     private const val STREAM_WAIT_MS = 10_000L
     private const val CAMERA_IDLE_TIMEOUT_MS = 20_000L
     private const val DOUBLE_PRESS_WINDOW_MS = 420L
-    private const val MAX_IMAGE_DIM = 1024
-    private const val JPEG_QUALITY = 82
 
     @Volatile private var sdkInitializedInProcess = false
   }
@@ -253,6 +260,7 @@ class WearablesManager(
    * exist, grabs a frame/photo, and schedules auto-shutdown after 20s idle to conserve battery.
    */
   suspend fun captureSnapshotJpeg(
+      profile: VisionQualityProfile = VisionQualityProfile.STANDARD,
       requestCameraPermission: suspend () -> PermissionStatus,
   ): ByteArray? =
       cameraMutex.withLock {
@@ -292,8 +300,9 @@ class WearablesManager(
             .onSuccess { photoData ->
               val bitmap = withContext(Dispatchers.Default) { decodePhoto(photoData) }
               if (bitmap != null) {
-                val scaled = withContext(Dispatchers.Default) { scaleDown(bitmap, MAX_IMAGE_DIM) }
-                val jpeg = withContext(Dispatchers.Default) { compressJpeg(scaled, JPEG_QUALITY) }
+                val scaled = withContext(Dispatchers.Default) { scaleDown(bitmap, profile.maxDim) }
+                val jpeg = withContext(Dispatchers.Default) { compressJpeg(scaled, profile.jpegQuality) }
+                Log.d(TAG, "Captured snapshot (${profile.label}, ${jpeg.size} bytes)")
                 _status.update { it.copy(lastCapturedPhoto = scaled, lastError = null) }
                 capturedBytes = jpeg
               } else {

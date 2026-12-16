@@ -4,6 +4,36 @@
 
 ---
 
+## Log Entry #24 — Module 3: Inference Cost & Latency Optimization (M3.1 – M3.6)
+**Date:** 2026-12-15  
+**Trigger:** User requested starting **Module 3** to cut Gemini API token usage, lower vision payload sizes, keep responses crisp, and add a live cost/token telemetry dashboard.
+
+### Changes Made
+- **M3.1 Local Deterministic Fast-Path (`LocalFastPath.kt`, `bridge-server/optimizer.mjs`):**
+  - On-phone zero-token router in `android/app/src/main/java/com/ramprakash/iris/audio/LocalFastPath.kt` handles `stop`/`cancel`, `repeat that`, `what time is it`, `what date is it`, `battery status` (`BatteryManager`), timers (`AlarmClock.ACTION_SET_TIMER`), and alarms (`AlarmClock.ACTION_SET_ALARM`, plus `SET_ALARM` permission in `AndroidManifest.xml`) in ~1ms before WebSocket dispatch.
+  - Bridge-side fast-path (`tryBridgeFastPath`) handles clock, date, repeat, `clear history`, and spoken `"usage stats"` queries at `0` Gemini tokens.
+- **M3.2 Tiered Model Router & M3.4 Output Token Budgeting (`bridge-server/optimizer.mjs`, `bridge-server/server.mjs`, `bridge-server/.env.example`):**
+  - Default queries route to `gemini-3.5-flash-lite` (`thinkingLevel: "MINIMAL"`, `IRIS_MAX_OUTPUT_TOKENS_LITE = 140`).
+  - Dense OCR (`1280px@85%` or `"read"`, `"menu"`, `"label"`, `"receipt"`, etc.) and complex multi-step prompts (`>= 24` words or `"explain"`, `"compare"`, `"calculate"`, `"debug"`, etc.) escalate to `GEMINI_SMART_MODEL` (`gemini-3.5-flash`, `IRIS_MAX_OUTPUT_TOKENS_SMART = 360`), with automatic fallback to Lite/`gemini-3.1-flash-lite` on `404`/`429`/`503`.
+- **M3.3 Adaptive Image Resolution & Compression (`WearablesManager.kt`, `IrisViewModel.kt`, `IrisBridgeClient.kt`):**
+  - Replaced static `1024px@82%` snapshots with `VisionQualityProfile.STANDARD` (`768px@70%`) for general visual queries and `VisionQualityProfile.HIGH_DETAIL` (`1280px@85%`) when reading/text/detail keywords match; reports `visionProfile` over WebSocket.
+- **M3.5 Context Summarization & Gemini Context Caching (`RollingContextManager`, `ContextCacheManager`):**
+  - Keeps only the last `4` turns verbatim while deterministically folding older turns into a <= 700-char conversation digest.
+  - Supports Gemini `/v1beta/cachedContents` automatic caching (`TTL 1h`) when static system instructions + `profile.txt` exceed Gemini's ~1,200-token minimum cache threshold, staying safely inline below threshold.
+- **M3.6 Usage & Cost Telemetry Dashboard (`bridge-server/telemetry.mjs`, `IrisScreen.kt`):**
+  - Parses `usageMetadata`, logs daily/lifetime token counts, fast-path hits, tier splits, latency, and estimated USD cost into gitignored `bridge-server/telemetry.json`.
+  - Serves an auto-refreshing dark dashboard at `http://localhost:8765/` and JSON at `/api/telemetry`, plus sends `meta` (`tier`, `model`, `totalTokens`, `latencyMs`) back to Android chat bubbles (`Iris · lite · 248 tok · 612ms`).
+- Synchronized `README.md`, `docs/ARCHITECTURE.md`, and `.gitignore`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **On-Phone + Bridge Fast-Path** | Local Kotlin intent checks first, bridge fast-path second | LLM tool calls for clock/battery/timers | Device intents cost `0` API tokens, run offline in ~1ms, and open Samsung Clock timers/alarms natively via `AlarmClock`. |
+| **Adaptive Vision Profiles** | `768px@70%` default / `1280px@85%` OCR trigger | Always `1024px@82%` or always `1280px` | Cuts typical JPEG bytes & upload/decode latency by ~45–55% for everyday scenes while keeping crisp text readability when `"read"`/`"menu"`/`"label"` is spoken. |
+| **Deterministic History Digest + Optional Cache** | Zero-token rolling digest (`4` verbatim turns) + threshold-guarded `cachedContents` | Unbounded turn list or forced `cachedContents` call | Prevents linear context bloat without extra summarizer calls, and avoids HTTP 400 cache errors until a large Project 2 profile (`>= 1200` tokens) is attached. |
+
+---
+
 ## Log Entry #23 — Module 2 Milestone Verified & Completed (Hands-Free Glasses UX & Hardware Inputs)
 **Date:** 2026-12-15  
 **Trigger:** Field verification on Samsung Galaxy S26 Ultra (`SM_S948W`) + Ray-Ban Meta Gen 2 confirmed all Module 2 capabilities working end-to-end (Stop button fix across all 3 modes, 1-breath & 2-step `"Hey Iris"`, glasses speaker chimes, follow-up window, quick captures, and hardware input triggers).

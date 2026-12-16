@@ -580,7 +580,7 @@ private fun MessageBubble(msg: ChatMessage) {
             if (msg.fromUser) {
               if (msg.hadImage) "You (with Glasses Cam)" else "You"
             } else {
-              "Iris"
+              if (!msg.metaLabel.isNullOrBlank()) "Iris · ${msg.metaLabel}" else "Iris"
             },
             style = MaterialTheme.typography.labelSmall,
             color = Color(0xFF93C5FD),
