@@ -4,6 +4,23 @@
 
 ---
 
+## Log Entry #37 — Sculpted Human Bust Anatomy & Exact `0.69x` Wayfarer Fit
+**Date:** 2026-12-16  
+**Trigger:** User reported the transition animation worked well, but the human bust proportions and glasses fit on the face looked awkward ("dumb").
+
+### Changes Made
+- **`glasses_stage.html`:**
+  - Adjusted portrait framing to `camera.position = (1.68, 0.92, 7.55)` with `stageYaw = -0.09` when `Wearing` (~18° net 3/4 portrait) instead of an oblique ~40° profile, preventing the far lens from overhanging off the edge of the head silhouette.
+  - Re-proportioned the monolithic architectural bust (`0x263244`, `roughness: 0.87`) with adult head temple width (`±0.85`), 50/50 vertical eye line (`headMesh.position = (0, 0.20, -0.66)`, `0.85 × 0.96 × 0.68`), contoured brow ridge, eye orbits, zygomatic cheekbones, nose bridge + tip, lip ledge, crisp jawline taper, proportional anatomical neck (`r = 0.52`), and ears at `(±0.84, 0.24, -0.86)`.
+  - Scaled `Wearing` Wayfarer frames down from `0.77` to **`0.69`** at `(wearY = 0.23, wearZ = 0.025)` with darker piano-black acetate (`0x0f141c`) so the keyhole bridge sits naturally on the nose and both temple arms sweep snugly along the cheeks over the ears.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Monolithic Architectural Bust + `0.69x` Wayfarers at 18°** | Continuous matte slate bust (`±0.85` temple width, `r = 0.52` neck) + `0.69x` glasses + ~18° 3/4 portrait | Separate dark hair-cap sphere (`hairMesh`) / `0.77x` oversized frames at ~40° | Eliminates oversized-sunglasses overhang and bowl-cap seams, seating the Wayfarers organically on the nose and ears at true eyewear proportions. |
+
+---
+
 ## Log Entry #36 — Refine 3D Studio Camera Framing, Bust Proportions, and Case-Clearance Choreography
 **Date:** 2026-12-16  
 **Trigger:** Visual screenshot inspection on S26 Ultra showed the charging case & side temples zoomed too closely (`z = 5.15`), temples clipping slightly outside head ears, and the metallic bust sphere overpowering the glasses.
