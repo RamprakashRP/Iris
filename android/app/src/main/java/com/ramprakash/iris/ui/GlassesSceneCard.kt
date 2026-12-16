@@ -10,11 +10,26 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -105,13 +123,29 @@ fun GlassesSceneCard(state: IrisUiState) {
         else -> "In Charging Case · Standby$batLabel"
       }
 
-  val statusColor =
+  val haptics = LocalHapticFeedback.current
+  val targetStatusColor =
       when {
         state.liveActive || g.streamState == StreamState.STREAMING -> Color(0xFFFB7185)
         activeStage == GlassesVisualStage.WEARING -> Color(0xFF34D399)
         activeStage == GlassesVisualStage.REMOVED_FLOATING -> Color(0xFF38BDF8)
         else -> Color(0xFFFBBF24)
       }
+  val statusColor by animateColorAsState(
+      targetValue = targetStatusColor,
+      animationSpec = tween(durationMillis = 320),
+      label = "sceneStatusColor",
+  )
+  val borderColor by animateColorAsState(
+      targetValue =
+          if (isCameraActive || state.audio.isListening || state.audio.isSpeaking) {
+            targetStatusColor.copy(alpha = 0.45f)
+          } else {
+            Color(0xFF192232)
+          },
+      animationSpec = tween(durationMillis = 320),
+      label = "sceneBorderColor",
+  )
 
   fun pushStateToWebView(wv: WebView?) {
     if (wv == null) return
@@ -131,9 +165,17 @@ fun GlassesSceneCard(state: IrisUiState) {
     }
   }
 
+  val demoInteraction = remember { MutableInteractionSource() }
+  val demoPressed by demoInteraction.collectIsPressedAsState()
+  val demoScale by animateFloatAsState(
+      targetValue = if (demoPressed) 0.92f else 1f,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+      label = "demoBtnScale",
+  )
+
   Card(
       colors = CardDefaults.cardColors(containerColor = Color(0xFF05070C)),
-      border = BorderStroke(1.dp, Color(0xFF192232)),
+      border = BorderStroke(1.dp, borderColor),
       shape = RoundedCornerShape(18.dp),
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -148,7 +190,16 @@ fun GlassesSceneCard(state: IrisUiState) {
               style = MaterialTheme.typography.titleSmall,
               fontWeight = FontWeight.SemiBold,
           )
-          Text(statusLabel, style = MaterialTheme.typography.bodySmall, color = statusColor)
+          AnimatedContent(
+              targetState = statusLabel,
+              transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically { it / 3 }) togetherWith
+                    (fadeOut(tween(160)) + slideOutVertically { -it / 3 })
+              },
+              label = "sceneStatusLabel",
+          ) { label ->
+            Text(label, style = MaterialTheme.typography.bodySmall, color = statusColor)
+          }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
           Box(
@@ -166,9 +217,14 @@ fun GlassesSceneCard(state: IrisUiState) {
           }
           Box(
               modifier =
-                  Modifier.clip(RoundedCornerShape(999.dp))
-                      .background(Color(0xFF131B29))
-                      .clickable {
+                  Modifier.graphicsLayer {
+                        scaleX = demoScale
+                        scaleY = demoScale
+                      }
+                      .clip(RoundedCornerShape(999.dp))
+                      .background(if (showDemoControls) Color(0xFF1E293B) else Color(0xFF131B29))
+                      .clickable(interactionSource = demoInteraction, indication = null) {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         showDemoControls = !showDemoControls
                         if (!showDemoControls) demoOverride = null
                       }
@@ -177,7 +233,7 @@ fun GlassesSceneCard(state: IrisUiState) {
             Text(
                 text = if (showDemoControls) "Hide Demo" else "Demo",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF94A3B8),
+                color = if (showDemoControls) Color(0xFFE2E8F0) else Color(0xFF94A3B8),
             )
           }
         }
@@ -238,20 +294,30 @@ fun GlassesSceneCard(state: IrisUiState) {
         )
       }
 
-      AnimatedVisibility(visible = showDemoControls) {
+      AnimatedVisibility(
+          visible = showDemoControls,
+          enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
+          exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+      ) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           FilterChip(
               selected = demoOverride == null,
-              onClick = { demoOverride = null },
+              onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                demoOverride = null
+              },
               label = { Text("Auto (Live)") },
           )
           GlassesVisualStage.entries.forEach { stage ->
             FilterChip(
                 selected = demoOverride == stage,
-                onClick = { demoOverride = stage },
+                onClick = {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                  demoOverride = stage
+                },
                 label = { Text(stage.label) },
             )
           }

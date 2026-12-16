@@ -5,10 +5,29 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,8 +82,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -94,6 +116,47 @@ private val IrisDarkColors =
     )
 
 @Composable
+private fun rememberPressBounce(): Pair<MutableInteractionSource, Modifier> {
+  val interaction = remember { MutableInteractionSource() }
+  val pressed by interaction.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+      targetValue = if (pressed) 0.94f else 1f,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+      label = "pressBounce",
+  )
+  return interaction to Modifier.graphicsLayer {
+    scaleX = scale
+    scaleY = scale
+  }
+}
+
+@Composable
+private fun ReactiveWaveformBars(level: Float, color: Color) {
+  val clamped = level.coerceIn(0.05f, 1f)
+  val weights = listOf(0.55f, 0.9f, 1.0f, 0.85f, 0.5f)
+  Row(
+      horizontalArrangement = Arrangement.spacedBy(3.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.height(18.dp),
+  ) {
+    weights.forEachIndexed { idx, w ->
+      val barH by animateFloatAsState(
+          targetValue = (4f + clamped * 14f * w).coerceIn(4f, 18f),
+          animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+          label = "waveBar$idx",
+      )
+      Box(
+          modifier =
+              Modifier.width(3.dp)
+                  .height(barH.dp)
+                  .clip(RoundedCornerShape(999.dp))
+                  .background(color),
+      )
+    }
+  }
+}
+
+@Composable
 fun IrisAppRoot(
     viewModel: IrisViewModel,
     activity: Activity,
@@ -101,6 +164,7 @@ fun IrisAppRoot(
   val state by viewModel.uiState.collectAsState()
   var manualPrompt by remember { mutableStateOf("") }
   var showSettings by remember { mutableStateOf(state.homeHost.isBlank() && state.awayHost.isBlank()) }
+  val haptics = LocalHapticFeedback.current
 
   MaterialTheme(colorScheme = IrisDarkColors) {
     Scaffold(
@@ -115,8 +179,14 @@ fun IrisAppRoot(
           HeaderStatusCard(
               state = state,
               showSettings = showSettings,
-              onToggleSettings = { showSettings = !showSettings },
-              onToggleMaster = { viewModel.setMasterActive(it) },
+              onToggleSettings = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                showSettings = !showSettings
+              },
+              onToggleMaster = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.setMasterActive(it)
+              },
           )
         }
 
@@ -125,21 +195,35 @@ fun IrisAppRoot(
         }
 
         val err = state.bannerError ?: state.glasses.lastError ?: state.audio.error ?: state.bridge.lastError
-        if (!err.isNullOrBlank()) {
-          item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF22090D)),
-                border = BorderStroke(1.dp, Color(0xFF5C1A24)),
-                shape = RoundedCornerShape(14.dp),
-            ) {
-              Row(
-                  modifier = Modifier.fillMaxWidth().padding(12.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.SpaceBetween,
+        item {
+          AnimatedVisibility(
+              visible = !err.isNullOrBlank(),
+              enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(220)),
+              exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+          ) {
+            if (!err.isNullOrBlank()) {
+              Card(
+                  colors = CardDefaults.cardColors(containerColor = Color(0xFF22090D)),
+                  border = BorderStroke(1.dp, Color(0xFF5C1A24)),
+                  shape = RoundedCornerShape(14.dp),
               ) {
-                Text(err, color = Color(0xFFFCA5A5), modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = { viewModel.clearError() }) { Text("Dismiss") }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(err, color = Color(0xFFFCA5A5), modifier = Modifier.weight(1f))
+                  Spacer(Modifier.width(8.dp))
+                  val (dismissInt, dismissMod) = rememberPressBounce()
+                  OutlinedButton(
+                      onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.clearError()
+                      },
+                      interactionSource = dismissInt,
+                      modifier = dismissMod,
+                  ) { Text("Dismiss") }
+                }
               }
             }
           }
@@ -148,88 +232,157 @@ fun IrisAppRoot(
         item {
           VoiceActionCard(
               state = state,
-              onTalk = { viewModel.startTalk(withVision = false) },
-              onTalkSee = { viewModel.startTalk(withVision = true) },
-              onInterrupt = { viewModel.interrupt() },
-              onStartLiveAudio = { viewModel.startLiveSession(withVideo = false) },
-              onStartLiveVideo = { viewModel.startLiveSession(withVideo = true) },
-              onStopLive = { viewModel.stopLiveSession() },
-              onSelectMode = { viewModel.setListenMode(it) },
-              onToggleDirectAudio = { viewModel.toggleDirectAudio() },
-              onTogglePocket = { viewModel.togglePocketService() },
-              onToggleFollowUp = { viewModel.toggleAutoFollowUp() },
+              onTalk = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.startTalk(withVision = false)
+              },
+              onTalkSee = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.startTalk(withVision = true)
+              },
+              onInterrupt = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.interrupt()
+              },
+              onStartLiveAudio = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.startLiveSession(withVideo = false)
+              },
+              onStartLiveVideo = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.startLiveSession(withVideo = true)
+              },
+              onStopLive = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.stopLiveSession()
+              },
+              onSelectMode = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.setListenMode(it)
+              },
+              onToggleDirectAudio = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.toggleDirectAudio()
+              },
+              onTogglePocket = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.togglePocketService()
+              },
+              onToggleFollowUp = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                viewModel.toggleAutoFollowUp()
+              },
           )
         }
 
-        if (showSettings) {
-          item {
-            PersonaAndAudioCard(
-                state = state,
-                onSelectTtsProvider = { viewModel.setTtsProvider(it) },
-                onSelectCloudVoice = { viewModel.setCloudVoice(it) },
-                onSelectPersona = { viewModel.setPersonaPreset(it) },
-                onCustomPersonaChange = { viewModel.setCustomPersona(it) },
-                onSpeechRateChange = { viewModel.setSpeechRate(it) },
-            )
-          }
+        item {
+          AnimatedVisibility(
+              visible = showSettings,
+              enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(260)),
+              exit = shrinkVertically(tween(220)) + fadeOut(tween(160)),
+          ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+              PersonaAndAudioCard(
+                  state = state,
+                  onSelectTtsProvider = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.setTtsProvider(it)
+                  },
+                  onSelectCloudVoice = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.setCloudVoice(it)
+                  },
+                  onSelectPersona = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.setPersonaPreset(it)
+                  },
+                  onCustomPersonaChange = { viewModel.setCustomPersona(it) },
+                  onSpeechRateChange = { viewModel.setSpeechRate(it) },
+              )
 
-          item {
-            GlassesCard(
-                state = state,
-                onConnectGlasses = { viewModel.connectGlasses(activity) },
-                onDisconnectGlasses = { viewModel.disconnectGlasses(activity) },
-                onToggleMock = { viewModel.toggleMockGlasses() },
-                onToggleHardwareButtons = { viewModel.toggleHardwareButtons() },
-                onToggleNativePcm = { viewModel.toggleNativePcmAudio() },
-                onToggleAutoWakeBt = { viewModel.setAutoWakeOnBluetooth(it) },
-                onLinkAutoWake = {
-                  (activity as? com.ramprakash.iris.MainActivity)?.linkGlassesForAutoWake()
-                },
-            )
-          }
+              GlassesCard(
+                  state = state,
+                  onConnectGlasses = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.connectGlasses(activity)
+                  },
+                  onDisconnectGlasses = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.disconnectGlasses(activity)
+                  },
+                  onToggleMock = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.toggleMockGlasses()
+                  },
+                  onToggleHardwareButtons = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.toggleHardwareButtons()
+                  },
+                  onToggleNativePcm = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.toggleNativePcmAudio()
+                  },
+                  onToggleAutoWakeBt = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.setAutoWakeOnBluetooth(it)
+                  },
+                  onLinkAutoWake = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    (activity as? com.ramprakash.iris.MainActivity)?.linkGlassesForAutoWake()
+                  },
+              )
 
-          item {
-            ServerSettingsCard(
-                state = state,
-                onSave = { home, away, port, token, useTls ->
-                  viewModel.updateServerSettings(home, away, port, token, useTls)
-                },
-                onConnect = { viewModel.connectServer() },
-                onDisconnect = { viewModel.disconnectServer() },
-                onWakeWordChange = { viewModel.updateWakeWord(it) },
-            )
-          }
+              ServerSettingsCard(
+                  state = state,
+                  onSave = { home, away, port, token, useTls ->
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.updateServerSettings(home, away, port, token, useTls)
+                  },
+                  onConnect = { viewModel.connectServer() },
+                  onDisconnect = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.disconnectServer()
+                  },
+                  onWakeWordChange = { viewModel.updateWakeWord(it) },
+              )
 
-          item {
-            SystemHealthCard(state = state)
-          }
+              SystemHealthCard(state = state)
 
-          item {
-            DiagnosticsCard(
-                lines = state.diagnosticsLines,
-                onClear = { viewModel.clearDiagnostics() },
-                onExport = { viewModel.exportDiagnostics() },
-            )
+              DiagnosticsCard(
+                  lines = state.diagnosticsLines,
+                  onClear = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.clearDiagnostics()
+                  },
+                  onExport = { viewModel.exportDiagnostics() },
+              )
+            }
           }
         }
 
         val previewBitmap = state.glasses.lastCapturedPhoto
-        if (previewBitmap != null) {
-          item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
-                border = IrisCardBorder,
-                shape = RoundedCornerShape(14.dp),
-            ) {
-              Column(modifier = Modifier.padding(12.dp)) {
-                Text("Last Glasses Snapshot", style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.height(8.dp))
-                Image(
-                    bitmap = previewBitmap.asImageBitmap(),
-                    contentDescription = "Glasses snapshot",
-                    modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(10.dp)),
-                    contentScale = ContentScale.Crop,
-                )
+        item {
+          AnimatedVisibility(
+              visible = previewBitmap != null,
+              enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(240)),
+              exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+          ) {
+            if (previewBitmap != null) {
+              Card(
+                  colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+                  border = IrisCardBorder,
+                  shape = RoundedCornerShape(14.dp),
+              ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                  Text("Last Glasses Snapshot", style = MaterialTheme.typography.labelMedium)
+                  Spacer(Modifier.height(8.dp))
+                  Image(
+                      bitmap = previewBitmap.asImageBitmap(),
+                      contentDescription = "Glasses snapshot",
+                      modifier = Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(10.dp)),
+                      contentScale = ContentScale.Crop,
+                  )
+                }
               }
             }
           }
@@ -240,26 +393,26 @@ fun IrisAppRoot(
               modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
               horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            AssistChip(
-                onClick = { viewModel.sendManualPrompt("What am I looking at?", withVision = true) },
-                label = { Text("What do I see?") },
-            )
-            AssistChip(
-                onClick = { viewModel.sendManualPrompt("Read this", withVision = true) },
-                label = { Text("Read Text") },
-            )
-            AssistChip(
-                onClick = { viewModel.sendManualPrompt("What's the temperature?", withVision = false) },
-                label = { Text("Weather") },
-            )
-            AssistChip(
-                onClick = { viewModel.sendManualPrompt("Check battery", withVision = false) },
-                label = { Text("Battery") },
-            )
-            AssistChip(
-                onClick = { manualPrompt = "Note to self: " },
-                label = { Text("Quick Note") },
-            )
+            val chips =
+                listOf(
+                    "What do I see?" to { viewModel.sendManualPrompt("What am I looking at?", withVision = true) },
+                    "Read Text" to { viewModel.sendManualPrompt("Read this", withVision = true) },
+                    "Weather" to { viewModel.sendManualPrompt("What's the temperature?", withVision = false) },
+                    "Battery" to { viewModel.sendManualPrompt("Check battery", withVision = false) },
+                    "Quick Note" to { manualPrompt = "Note to self: " },
+                )
+            chips.forEach { (chipLabel, action) ->
+              val (chipInt, chipMod) = rememberPressBounce()
+              AssistChip(
+                  onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    action()
+                  },
+                  interactionSource = chipInt,
+                  modifier = chipMod,
+                  label = { Text(chipLabel) },
+              )
+            }
           }
         }
 
@@ -276,11 +429,15 @@ fun IrisAppRoot(
                 singleLine = true,
             )
             Spacer(Modifier.width(8.dp))
+            val (sendInt, sendMod) = rememberPressBounce()
             IconButton(
                 onClick = {
+                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                   viewModel.sendManualPrompt(manualPrompt, withVision = false)
                   manualPrompt = ""
                 },
+                interactionSource = sendInt,
+                modifier = sendMod,
             ) {
               Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
@@ -299,7 +456,12 @@ fun IrisAppRoot(
                   style = MaterialTheme.typography.labelMedium,
                   color = Color(0xFF9CA3AF),
               )
-              TextButton(onClick = { viewModel.clearMessages() }) {
+              TextButton(
+                  onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.clearMessages()
+                  },
+              ) {
                 Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Clear")
@@ -309,7 +471,7 @@ fun IrisAppRoot(
         }
 
         items(state.messages, key = { it.id }) { msg ->
-          MessageBubble(msg)
+          MessageBubble(msg, modifier = Modifier.animateItem())
         }
       }
     }
@@ -323,9 +485,15 @@ private fun HeaderStatusCard(
     onToggleSettings: () -> Unit,
     onToggleMaster: (Boolean) -> Unit,
 ) {
+  val (setupInt, setupMod) = rememberPressBounce()
+  val borderCol by animateColorAsState(
+      targetValue = if (state.masterEnabled) Color(0xFF1A2A36) else Color(0xFF2B2214),
+      animationSpec = tween(320),
+      label = "headerBorder",
+  )
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
-      border = IrisCardBorder,
+      border = BorderStroke(1.dp, borderCol),
       shape = RoundedCornerShape(16.dp),
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
@@ -336,20 +504,39 @@ private fun HeaderStatusCard(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text("IRIS", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-          Text(
-              if (state.masterEnabled) {
-                "Active while open or glasses BT connected"
-              } else {
-                "OFF — Glasses in normal stock mode"
+          AnimatedContent(
+              targetState = state.masterEnabled,
+              transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically { it / 3 }) togetherWith
+                    (fadeOut(tween(160)) + slideOutVertically { -it / 3 })
               },
-              style = MaterialTheme.typography.bodySmall,
-              color = if (state.masterEnabled) Color(0xFF34D399) else Color(0xFFFBBF24),
-          )
+              label = "masterSubtitle",
+          ) { enabled ->
+            Text(
+                if (enabled) {
+                  "Active while open or glasses BT connected"
+                } else {
+                  "OFF — Glasses in normal stock mode"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (enabled) Color(0xFF34D399) else Color(0xFFFBBF24),
+            )
+          }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Switch(checked = state.masterEnabled, onCheckedChange = onToggleMaster)
-          OutlinedButton(onClick = onToggleSettings) {
-            Text(if (showSettings) "Hide" else "Setup")
+          OutlinedButton(
+              onClick = onToggleSettings,
+              interactionSource = setupInt,
+              modifier = setupMod,
+          ) {
+            AnimatedContent(
+                targetState = showSettings,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                label = "setupText",
+            ) { open ->
+              Text(if (open) "Hide" else "Setup")
+            }
           }
         }
       }
@@ -383,12 +570,26 @@ private fun HeaderStatusCard(
 
 @Composable
 private fun StatusDot(label: String, active: Boolean) {
+  val dotColor by animateColorAsState(
+      targetValue = if (active) Color(0xFF34D399) else Color(0xFF6B7280),
+      animationSpec = tween(320),
+      label = "statusDotColor",
+  )
+  val dotScale by animateFloatAsState(
+      targetValue = if (active) 1f else 0.85f,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+      label = "statusDotScale",
+  )
   Row(verticalAlignment = Alignment.CenterVertically) {
     Box(
         modifier =
             Modifier.size(10.dp)
+                .graphicsLayer {
+                  scaleX = dotScale
+                  scaleY = dotScale
+                }
                 .clip(CircleShape)
-                .background(if (active) Color(0xFF34D399) else Color(0xFF6B7280)),
+                .background(dotColor),
     )
     Spacer(Modifier.width(6.dp))
     Text(label, style = MaterialTheme.typography.labelMedium)
@@ -409,21 +610,46 @@ private fun VoiceActionCard(
     onTogglePocket: () -> Unit,
     onToggleFollowUp: () -> Unit,
 ) {
+  val haptics = LocalHapticFeedback.current
+  val isVoiceBusy =
+      state.audio.isSpeaking || state.audio.isListening || state.audio.isVadArmed || state.liveActive
+  val cardBorderColor by animateColorAsState(
+      targetValue =
+          when {
+            state.liveActive -> Color(0xFFFB7185).copy(alpha = 0.55f)
+            state.audio.isListening || state.audio.isSpeaking -> IrisDarkColors.primary.copy(alpha = 0.50f)
+            state.isSending -> IrisDarkColors.secondary.copy(alpha = 0.45f)
+            else -> Color(0xFF181E29)
+          },
+      animationSpec = tween(300),
+      label = "voiceCardBorder",
+  )
+  val audioLevel = maxOf(state.audio.micLevel, state.glasses.pcmRmsLevel)
+
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
-      border = IrisCardBorder,
+      border = BorderStroke(1.dp, cardBorderColor),
       shape = RoundedCornerShape(16.dp),
   ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(16.dp).animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
       if (state.liveActive) {
-        val level = state.audio.micLevel
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-              state.liveStatus.ifBlank { "Gemini Live active" },
-              style = MaterialTheme.typography.bodyMedium,
-              color = Color(0xFFFB7185),
-              fontWeight = FontWeight.SemiBold,
-          )
+          Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+                state.liveStatus.ifBlank { "Gemini Live active" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFFB7185),
+                fontWeight = FontWeight.SemiBold,
+            )
+            ReactiveWaveformBars(level = audioLevel, color = Color(0xFFFB7185))
+          }
           if (state.livePartialText.isNotBlank()) {
             Text(
                 state.livePartialText,
@@ -432,7 +658,7 @@ private fun VoiceActionCard(
             )
           }
           LinearProgressIndicator(
-              progress = { level },
+              progress = { audioLevel },
               modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
               color = Color(0xFFFB7185),
               trackColor = Color(0xFF131A24),
@@ -441,11 +667,19 @@ private fun VoiceActionCard(
       } else if (state.audio.partialTranscript.isNotBlank()) {
         val text = state.audio.partialTranscript
         val isHint = text.startsWith("Say \"")
-        Text(
-            if (isHint) text else "Hearing: \"$text\"",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (isHint) Color(0xFFFBBF24) else IrisDarkColors.primary,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+              if (isHint) text else "Hearing: \"$text\"",
+              style = MaterialTheme.typography.bodyMedium,
+              color = if (isHint) Color(0xFFFBBF24) else IrisDarkColors.primary,
+              modifier = Modifier.weight(1f),
+          )
+          if (!isHint) ReactiveWaveformBars(level = audioLevel, color = IrisDarkColors.primary)
+        }
       } else if (state.audio.isFollowUpWindow) {
         Text(
             "Follow-up window open — speak your answer...",
@@ -453,17 +687,30 @@ private fun VoiceActionCard(
             color = IrisDarkColors.primary,
         )
       } else if (state.isSending) {
-        Text("Thinking...", style = MaterialTheme.typography.bodyMedium, color = IrisDarkColors.secondary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Thinking...", style = MaterialTheme.typography.bodyMedium, color = IrisDarkColors.secondary)
+          ReactiveWaveformBars(level = 0.45f, color = IrisDarkColors.secondary)
+        }
       } else if (state.audio.isVadArmed || state.audio.isListening) {
-        val level = maxOf(state.audio.micLevel, state.glasses.pcmRmsLevel)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-              "Listening (${state.listenMode.label})",
-              style = MaterialTheme.typography.labelMedium,
-              color = IrisDarkColors.secondary,
-          )
+          Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+                "Listening (${state.listenMode.label})",
+                style = MaterialTheme.typography.labelMedium,
+                color = IrisDarkColors.secondary,
+            )
+            ReactiveWaveformBars(level = audioLevel, color = IrisDarkColors.secondary)
+          }
           LinearProgressIndicator(
-              progress = { level },
+              progress = { audioLevel },
               modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
               color = IrisDarkColors.secondary,
               trackColor = Color(0xFF131A24),
@@ -472,20 +719,32 @@ private fun VoiceActionCard(
       }
 
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        val (talkInt, talkMod) = rememberPressBounce()
+        val (talkSeeInt, talkSeeMod) = rememberPressBounce()
+        val (stopInt, stopMod) = rememberPressBounce()
+
         Button(
             onClick = onTalk,
             enabled = state.masterEnabled && !state.liveActive,
-            modifier = Modifier.weight(1f).height(52.dp),
+            interactionSource = talkInt,
+            modifier = talkMod.weight(1f).height(52.dp),
         ) {
           Icon(Icons.Default.Mic, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text(if (state.audio.isListening && !state.liveActive) "Listening..." else "Talk")
+          AnimatedContent(
+              targetState = state.audio.isListening && !state.liveActive,
+              transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+              label = "talkLabel",
+          ) { listening ->
+            Text(if (listening) "Listening..." else "Talk")
+          }
         }
 
         Button(
             onClick = onTalkSee,
             enabled = state.masterEnabled && !state.liveActive,
-            modifier = Modifier.weight(1f).height(52.dp),
+            interactionSource = talkSeeInt,
+            modifier = talkSeeMod.weight(1f).height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
         ) {
           Icon(Icons.Default.CameraAlt, contentDescription = null)
@@ -493,45 +752,64 @@ private fun VoiceActionCard(
           Text("Talk + See")
         }
 
-        if (state.audio.isSpeaking || state.audio.isListening || state.audio.isVadArmed || state.liveActive) {
+        AnimatedVisibility(
+            visible = isVoiceBusy,
+            enter = expandHorizontally(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(180)),
+            exit = shrinkHorizontally(tween(180)) + fadeOut(tween(140)),
+        ) {
           OutlinedButton(
               onClick = onInterrupt,
-              modifier = Modifier.height(52.dp),
+              interactionSource = stopInt,
+              modifier = stopMod.height(52.dp),
           ) {
             Icon(Icons.Default.Stop, contentDescription = "Stop")
           }
         }
       }
 
-      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (!state.liveActive) {
-          OutlinedButton(
-              onClick = onStartLiveAudio,
-              enabled = state.masterEnabled,
-              modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Live Audio")
-          }
-          OutlinedButton(
-              onClick = onStartLiveVideo,
-              enabled = state.masterEnabled,
-              modifier = Modifier.weight(1f),
-          ) {
-            Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Live + Video")
-          }
-        } else {
-          Button(
-              onClick = onStopLive,
-              modifier = Modifier.fillMaxWidth(),
-              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
-          ) {
-            Icon(Icons.Default.Stop, contentDescription = null)
-            Spacer(Modifier.width(6.dp))
-            Text("Stop Gemini Live")
+      AnimatedContent(
+          targetState = state.liveActive,
+          transitionSpec = {
+            (fadeIn(tween(220)) + expandVertically()) togetherWith (fadeOut(tween(160)) + shrinkVertically())
+          },
+          label = "liveButtonsRow",
+      ) { live ->
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (!live) {
+            val (laInt, laMod) = rememberPressBounce()
+            val (lvInt, lvMod) = rememberPressBounce()
+            OutlinedButton(
+                onClick = onStartLiveAudio,
+                enabled = state.masterEnabled,
+                interactionSource = laInt,
+                modifier = laMod.weight(1f),
+            ) {
+              Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Live Audio")
+            }
+            OutlinedButton(
+                onClick = onStartLiveVideo,
+                enabled = state.masterEnabled,
+                interactionSource = lvInt,
+                modifier = lvMod.weight(1f),
+            ) {
+              Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Live + Video")
+            }
+          } else {
+            val (stopLiveInt, stopLiveMod) = rememberPressBounce()
+            Button(
+                onClick = onStopLive,
+                interactionSource = stopLiveInt,
+                modifier = stopLiveMod.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
+            ) {
+              Icon(Icons.Default.Stop, contentDescription = null)
+              Spacer(Modifier.width(6.dp))
+              Text("Stop Gemini Live")
+            }
           }
         }
       }
@@ -541,10 +819,13 @@ private fun VoiceActionCard(
           horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         ListenMode.entries.forEach { mode ->
+          val (chipInt, chipMod) = rememberPressBounce()
           FilterChip(
               selected = state.listenMode == mode,
               onClick = { onSelectMode(mode) },
               enabled = !state.liveActive,
+              interactionSource = chipInt,
+              modifier = chipMod,
               label = { Text(mode.label) },
           )
         }
@@ -968,7 +1249,11 @@ private fun DiagnosticsCard(
           Text("Clear")
         }
       }
-      if (expanded) {
+      AnimatedVisibility(
+          visible = expanded,
+          enter = expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy)) + fadeIn(tween(220)),
+          exit = shrinkVertically(tween(200)) + fadeOut(tween(150)),
+      ) {
         val recentText =
             lines.takeLast(25).joinToString("\n").ifBlank { "No diagnostic events logged yet." }
         Text(
@@ -984,9 +1269,9 @@ private fun DiagnosticsCard(
 }
 
 @Composable
-private fun MessageBubble(msg: ChatMessage) {
+private fun MessageBubble(msg: ChatMessage, modifier: Modifier = Modifier) {
   Row(
-      modifier = Modifier.fillMaxWidth(),
+      modifier = modifier.fillMaxWidth(),
       horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start,
   ) {
     Card(

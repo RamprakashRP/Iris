@@ -4,6 +4,25 @@
 
 ---
 
+## Log Entry #40 — Authentic Ray-Ban Meta Clamshell Leather Case & Lightweight Interactive Compose UI
+**Date:** 2026-12-16  
+**Trigger:** User requested making the 3D charging case look like an authentic Ray-Ban Meta case and making all buttons, slides, transitions, and animations much more interactive and reactive without making the app heavy.
+
+### Changes Made
+- **`glasses_stage.html`:**
+  - Replaced the flat capsule box with an authentic triangular-wedge **Ray-Ban Meta Gen 2 pebbled saddle-leather clamshell case**: curved wrap-around front overlap flap, 128×128 procedural leather grain/bump map (`makeLeatherTextures`), debossed `Ray-Ban META` crest (`makeCaseCrestTexture`), flush brushed-chrome circular clasp ring + central status LED dot, molded dark charcoal interior tray (`y = 0.125`), and standing center MagSafe nose-bridge post with 3 gold pogo pins.
+  - Switched `animate()` from constant-rate linear stepping to critically damped **spring velocity physics** (`stageVel`), added **inertial touch drag momentum** (`dragVelYaw` / `dragVelPitch`), and added a **tap halo shockwave** (`tapPulse`).
+- **`GlassesSceneCard.kt` & `IrisScreen.kt`:**
+  - Added reusable lightweight `rememberPressBounce()` (`animateFloatAsState` spring press-scale `0.94f`) + `LocalHapticFeedback` across `Talk`, `Talk + See`, `Stop`, `Live Audio`, `Live + Video`, `Setup / Hide`, `Demo`, `Dismiss`, Quick-Action `AssistChip`s, `ListenMode` `FilterChip`s, and `Send`.
+  - Added `AnimatedVisibility` (spring expand/fade) for `Setup` settings cards, error dismiss banner, `Demo` chip bar, `Stop` button, snapshot preview card, and Diagnostics log panel; `AnimatedContent` transitions for `statusLabel`, `Listening...`/`Talk`, Live buttons row, and header status; `animateColorAsState` dynamic status borders/dots; `ReactiveWaveformBars` synced to live mic/RMS energy; and `Modifier.animateItem()` on chat bubbles.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Procedural Leather Wedge Case + Pure Compose Springs** | `128×128` procedural canvas leather + Compose `spring` / `AnimatedVisibility` / `HapticFeedback` | Multi-megabyte external case `.glb` + heavy Lottie/Rive libraries | Delivers tactile Ray-Ban clamshell realism, inertial 3D gestures, and bouncy haptic responsiveness with near-zero APK size, RAM, or battery overhead. |
+
+---
+
 ## Log Entry #39 — Subtle Parabolic Smile Sculpt & Tailored `0.468x` Wayfarer Fit
 **Date:** 2026-12-16  
 **Trigger:** User liked the `LeePerrySmith.glb` human bust and asked for a friendlier smiling expression plus 5–10% smaller Wayfarer sizing for a tighter facial fit.
