@@ -61,45 +61,24 @@ object IrisBluetoothHelper {
           .getStringSet(KEY_GLASSES_ADDRS, emptySet()) ?: emptySet()
 
   /**
-   * Checks both AudioManager output/SCO routes and Bluetooth profile connection state to determine
-   * whether Ray-Ban Meta glasses are currently linked over Bluetooth.
+   * Checks live AudioManager output/SCO routes for Ray-Ban Meta / Oakley / remembered glasses
+   * addresses. Avoids inspecting global BT profile connection state, which returns false positives
+   * when unrelated Bluetooth earbuds or watches are connected.
    */
   @SuppressLint("MissingPermission")
   fun isAnyGlassesAudioConnected(context: Context): Boolean {
-    val am = context.getSystemService(AudioManager::class.java)
-    if (am != null) {
-      val audioConnected =
-          am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { info ->
-            val isBt =
-                info.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    info.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                        info.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
-            if (!isBt) return@any false
-            val label = info.productName?.toString()?.lowercase().orEmpty()
-            val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.address else ""
-            META_NAME_KEYWORDS.any { label.contains(it) } ||
-                (addr.isNotBlank() && addr in getKnownAddresses(context))
-          }
-      if (audioConnected) return true
-    }
-
-    if (!hasConnectPermission(context)) return false
-    val btAdapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return false
-    if (!btAdapter.isEnabled) return false
-
-    val headsetState = btAdapter.getProfileConnectionState(BluetoothProfile.HEADSET)
-    val a2dpState = btAdapter.getProfileConnectionState(BluetoothProfile.A2DP)
-    if (headsetState != BluetoothAdapter.STATE_CONNECTED &&
-        a2dpState != BluetoothAdapter.STATE_CONNECTED) {
-      return false
-    }
-    // Check if any bonded Meta glasses exist when BT audio profile is active
-    val bonded = runCatching { btAdapter.bondedDevices }.getOrNull().orEmpty()
-    return bonded.any { dev ->
-      val addr = dev.address.orEmpty()
-      val name = runCatching { dev.name }.getOrNull().orEmpty().lowercase()
-      (addr in getKnownAddresses(context)) || META_NAME_KEYWORDS.any { name.contains(it) }
+    val am = context.getSystemService(AudioManager::class.java) ?: return false
+    return am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { info ->
+      val isBt =
+          info.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+              info.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+              (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                  info.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+      if (!isBt) return@any false
+      val label = info.productName?.toString()?.lowercase().orEmpty()
+      val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.address else ""
+      META_NAME_KEYWORDS.any { label.contains(it) } ||
+          (addr.isNotBlank() && addr in getKnownAddresses(context))
     }
   }
 }

@@ -71,8 +71,9 @@ fun GlassesSceneCard(state: IrisUiState) {
   val liveStage =
       when {
         !state.masterEnabled || state.standbySleeping -> GlassesVisualStage.IN_CASE
-        state.glasses.hasActiveDevice || state.glasses.mockEnabled -> GlassesVisualStage.WEARING
-        state.btAudioConnected || state.glasses.isRegistered -> GlassesVisualStage.REMOVED_FLOATING
+        state.glasses.mockEnabled -> GlassesVisualStage.WEARING
+        state.glasses.hasActiveDevice && state.btAudioConnected -> GlassesVisualStage.WEARING
+        state.btAudioConnected -> GlassesVisualStage.REMOVED_FLOATING
         else -> GlassesVisualStage.IN_CASE
       }
 

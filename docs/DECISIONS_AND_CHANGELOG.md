@@ -4,6 +4,26 @@
 
 ---
 
+## Log Entry #32 — Fix Charging-Case Standby Sleep & Notification Dismissal (`hasActiveDevice` Latch)
+**Date:** 2026-12-16  
+**Trigger:** User placed glasses in the charging box and saw Iris's `"Iris active with Ray-Ban Meta"` notification remain visible; on-device `iris.log` confirmed `ACL_DISCONNECTED` + Headset/A2DP disconnects fired immediately, yet `evaluateStandbySleepNow()` kept staying active.
+
+### Changes Made
+- **`IrisRuntime.kt`:**
+  - Stopped trusting DAT's cached `hasActiveDevice` alone when keeping background service alive: `evaluateStandbySleepNow()` now requires an active Bluetooth audio link (`IrisBluetoothHelper.isAnyGlassesAudioConnected`) or `mockEnabled`. Once glasses BT disconnects inside the case, `IrisForegroundService` (and its notification) shuts down immediately — and when UI is also closed/swiped away, `sleepToStandby()` tears down DAT + WebSocket + service completely after a 2.5s debounce.
+  - Opening the UI while glasses are in the case no longer forces the `"Iris active"` persistent notification until glasses actually connect via Bluetooth.
+- **`GlassesBluetoothReceiver.kt`:**
+  - Scoped `isAnyGlassesAudioConnected()` strictly to `AudioManager.GET_DEVICES_OUTPUTS` matching Ray-Ban / Meta / Oakley / remembered MAC addresses, removing the global `HEADSET`/`A2DP` profile check that caused false positives when unrelated earbuds or watches were paired.
+- **`GlassesSceneCard.kt`:**
+  - Tied `liveStage` to `btAudioConnected` alongside `hasActiveDevice` so the 3D glasses immediately fly back into the charging case when docked in the box.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Bluetooth Audio Gate for Active State** | Require live `AudioManager` BT route (`A2DP`/`SCO`) for background active state & Wearing 3D stage | Trusting Meta DAT `activeDeviceFlow()` alone | On-device logs proved Meta DAT keeps `activeDeviceFlow()` non-null even after Ray-Ban Meta drops `ACL` & `HEADSET`/`A2DP` inside the charging case; `AudioManager` tracks physical case/wear state accurately. |
+
+---
+
 ## Log Entry #31 — Module 6: Interactive UI, Error Dismiss Fix, Custom Iris Icon & 3D Glasses Visualizer (`M6.1`–`M6.5`)
 **Date:** 2026-12-16  
 **Trigger:** User reported error banner Dismiss not clearing errors, Samsung showing 2 installed copies (`user 150` Secure Folder / multi-user ADB install), requested a sleeker app logo, a lively 3D-animated Ray-Ban Meta visualizer (**Mannequin Wearing <-> Flying / Removed <-> In Case**, reversible), interactive quick actions, and moved Project 2 Integration to Module 7.

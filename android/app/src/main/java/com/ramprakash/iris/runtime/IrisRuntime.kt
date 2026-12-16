@@ -207,6 +207,13 @@ class IrisRuntime(context: Context) {
         _uiState.update { it.copy(glasses = g) }
         audio.setExternalPcmSourceActive(g.nativeAudioActive)
         if (g.hasActiveDevice) {
+          val btNow = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
+          if (btNow) {
+            _uiState.update { it.copy(btAudioConnected = true) }
+            if (isUiTaskAlive || _uiState.value.masterEnabled) {
+              ensureBackgroundServiceRunningIfPermitted(fromBackgroundWake = !isUiTaskAlive)
+            }
+          }
           hadActiveGlassesSeen = true
           sleepCheckJob?.cancel()
         } else if (hadActiveGlassesSeen && !isUiTaskAlive && _uiState.value.masterEnabled) {
@@ -381,7 +388,14 @@ class IrisRuntime(context: Context) {
   }
 
   fun onGlassesBluetoothDisconnected() {
-    _uiState.update { it.copy(btAudioConnected = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)) }
+    val btNow = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
+    _uiState.update { it.copy(btAudioConnected = btNow) }
+    if (!btNow && !_uiState.value.glasses.mockEnabled) {
+      // Stop the persistent notification immediately once glasses are back in case / off,
+      // even if UI stays open quietly searching in Recents.
+      IrisForegroundService.stop(appContext)
+      _uiState.update { it.copy(pocketServiceEnabled = false) }
+    }
     if (isUiTaskAlive || !_uiState.value.masterEnabled || !_uiState.value.autoWakeOnBluetooth) return
     scheduleStandbySleepCheck("Glasses Bluetooth disconnected")
   }
@@ -398,7 +412,7 @@ class IrisRuntime(context: Context) {
     sleepCheckJob?.cancel()
     sleepCheckJob =
         runtimeScope.launch {
-          delay(3_000L)
+          delay(2_500L)
           if (!isUiTaskAlive) {
             evaluateStandbySleepNow(reason)
           }
@@ -406,26 +420,38 @@ class IrisRuntime(context: Context) {
   }
 
   private fun evaluateStandbySleepNow(reason: String) {
-    if (isUiTaskAlive) return
-    val glassesActive =
-        wearables.status.value.hasActiveDevice ||
-            wearables.status.value.mockEnabled ||
-            IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
-    if (!glassesActive) {
+    val btConnected = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
+    _uiState.update { it.copy(btAudioConnected = btConnected) }
+    if (isUiTaskAlive) {
+      // Keep UI searching without showing an "Iris active" notification when glasses are off.
+      if (!btConnected && !wearables.status.value.mockEnabled) {
+        IrisForegroundService.stop(appContext)
+        _uiState.update { it.copy(pocketServiceEnabled = false) }
+      }
+      return
+    }
+    // Note: Meta DAT activeDeviceFlow can remain cached after glasses enter the charging case,
+    // so require actual Bluetooth audio link (or Mock mode) to keep background service alive.
+    val glassesConnectedNow = btConnected || wearables.status.value.mockEnabled
+    if (!glassesConnectedNow) {
       sleepToStandby(reason)
     } else {
-      IrisDiagnostics.log("Lifecycle", "Staying active ($reason — glasses still connected)")
+      IrisDiagnostics.log("Lifecycle", "Staying active ($reason — glasses BT still connected)")
     }
   }
 
   private fun wakeFromStandby(reason: String, fromBackgroundWake: Boolean) {
     if (!_uiState.value.masterEnabled) return
+    val btConnected = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
     val wasSleeping = _uiState.value.standbySleeping
-    _uiState.update { it.copy(standbySleeping = false) }
+    _uiState.update { it.copy(standbySleeping = false, btAudioConnected = btConnected) }
     if (wasSleeping || fromBackgroundWake) {
       IrisDiagnostics.log("Lifecycle", "Waking Iris ($reason)")
     }
-    ensureBackgroundServiceRunningIfPermitted(fromBackgroundWake = fromBackgroundWake)
+    // Only spin up the persistent foreground service/notification when glasses are actually connected.
+    if (btConnected || wearables.status.value.mockEnabled || fromBackgroundWake) {
+      ensureBackgroundServiceRunningIfPermitted(fromBackgroundWake = fromBackgroundWake)
+    }
     wearables.ensureInitialized()
     val s = _uiState.value
     if (s.homeHost.isNotBlank() || s.awayHost.isNotBlank()) {
