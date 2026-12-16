@@ -297,6 +297,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
   fun interrupt() {
     audio.stopSpeaking()
     audio.stopListening()
+    _uiState.update { it.copy(listenMode = ListenMode.PUSH_TO_TALK) }
   }
 
   fun sendManualPrompt(prompt: String, withVision: Boolean) {

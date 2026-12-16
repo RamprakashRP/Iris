@@ -81,6 +81,8 @@ class IrisAudioController(
 
   // Incremented on every start/stop so stale delayed callbacks can never restart listening.
   @Volatile private var listenEpoch = 0L
+  @Volatile private var recognizerSessionId = 0L
+  @Volatile private var userCancelled = false
   private var clientErrorRetries = 0
   private var lastPartialTranscript = ""
 
@@ -130,13 +132,12 @@ class IrisAudioController(
   }
 
   private fun handleSpeechPlaybackComplete(epoch: Long) {
-    if (epoch != listenEpoch) return
+    if (userCancelled || epoch != listenEpoch) return
     if (pendingFollowUp) {
       pendingFollowUp = false
       suppressWakeFilterOnce = true
       _state.update { it.copy(isFollowUpWindow = true) }
-      playTone(ToneGenerator.TONE_PROP_BEEP)
-      beginRecognizerInternal(epoch, playStartTone = false)
+      beginRecognizerInternal(epoch, playStartTone = true)
       return
     }
     if (continuousLoop) {
@@ -189,24 +190,36 @@ class IrisAudioController(
 
   fun startListening(continuous: Boolean, useWakeWord: Boolean) {
     val epoch = ++listenEpoch
+    userCancelled = false
+    clientErrorRetries = 0
     continuousLoop = continuous || useWakeWord
     this.useWakeWordFilter = useWakeWord
     suppressWakeFilterOnce = false
     pendingFollowUp = false
     mainHandler.post {
-      if (epoch != listenEpoch) return@post
+      if (epoch != listenEpoch || userCancelled) return@post
       stopSpeakingInternal()
       beginRecognizerInternal(epoch, playStartTone = !continuousLoop)
     }
   }
 
   fun stopListening() {
+    userCancelled = true
     listenEpoch += 1
+    recognizerSessionId += 1
     continuousLoop = false
     pendingFollowUp = false
     suppressWakeFilterOnce = false
+    lastPartialTranscript = ""
     mainHandler.post {
-      runCatching { speechRecognizer?.cancel() }
+      runCatching {
+        speechRecognizer?.cancel()
+        speechRecognizer?.destroy()
+      }
+      speechRecognizer = null
+      if (!_state.value.isSpeaking) {
+        clearAudioRoute()
+      }
       _state.update {
         it.copy(
             isListening = false,
@@ -223,9 +236,14 @@ class IrisAudioController(
     if (text.isBlank()) return
     val epoch = listenEpoch
     pendingFollowUp = expectFollowUp
+    recognizerSessionId += 1
     mainHandler.post {
-      if (epoch != listenEpoch) return@post
-      runCatching { speechRecognizer?.cancel() }
+      if (epoch != listenEpoch || userCancelled) return@post
+      runCatching {
+        speechRecognizer?.cancel()
+        speechRecognizer?.destroy()
+      }
+      speechRecognizer = null
       _state.update { it.copy(isListening = false, isVadArmed = false) }
 
       val hadSco = _state.value.bluetoothScoConnected
@@ -233,7 +251,7 @@ class IrisAudioController(
         clearAudioRoute()
       }
       val startTts = Runnable {
-        if (epoch != listenEpoch) return@Runnable
+        if (epoch != listenEpoch || userCancelled) return@Runnable
         val utteranceId = UUID.randomUUID().toString()
         val res = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
         Log.d(TAG, "speak() len=${text.length} hadSco=$hadSco result=$res")
@@ -247,7 +265,9 @@ class IrisAudioController(
   }
 
   fun stopSpeaking() {
+    userCancelled = true
     listenEpoch += 1
+    recognizerSessionId += 1
     pendingFollowUp = false
     mainHandler.post { stopSpeakingInternal() }
   }
@@ -261,7 +281,11 @@ class IrisAudioController(
   private fun scheduleRestart(epoch: Long, delayMs: Long) {
     mainHandler.postDelayed(
         {
-          if (epoch == listenEpoch && continuousLoop && !_state.value.isSpeaking && !_state.value.isListening) {
+          if (!userCancelled &&
+              epoch == listenEpoch &&
+              continuousLoop &&
+              !_state.value.isSpeaking &&
+              !_state.value.isListening) {
             beginRecognizerInternal(epoch, playStartTone = false)
           }
         },
@@ -270,14 +294,10 @@ class IrisAudioController(
   }
 
   private fun beginRecognizerInternal(epoch: Long, playStartTone: Boolean) {
-    if (epoch != listenEpoch) return
+    if (userCancelled || epoch != listenEpoch) return
     if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
       _state.update { it.copy(error = "Speech recognition service unavailable on device.") }
       return
-    }
-
-    if (playStartTone) {
-      playTone(ToneGenerator.TONE_PROP_BEEP)
     }
 
     val hadScoBefore = _state.value.bluetoothScoConnected
@@ -285,13 +305,15 @@ class IrisAudioController(
     val settleMs = if (!hadScoBefore && scoNow) 180L else 0L
 
     val launch = Runnable {
-      if (epoch != listenEpoch) return@Runnable
-      if (speechRecognizer == null) {
-        speechRecognizer =
-            SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-              setRecognitionListener(createListener())
-            }
+      if (userCancelled || epoch != listenEpoch) return@Runnable
+      if (playStartTone) {
+        playTone(ToneGenerator.TONE_PROP_BEEP)
       }
+      val sessionId = ++recognizerSessionId
+      if (speechRecognizer == null) {
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
+      }
+      speechRecognizer?.setRecognitionListener(createListener(epoch, sessionId))
 
       val intent =
           Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -335,10 +357,13 @@ class IrisAudioController(
     }
   }
 
-  private fun createListener(): RecognitionListener =
+  private fun createListener(sessionEpoch: Long, sessionId: Long): RecognitionListener =
       object : RecognitionListener {
+        private fun isStale(): Boolean =
+            userCancelled || sessionEpoch != listenEpoch || sessionId != recognizerSessionId
+
         override fun onReadyForSpeech(params: Bundle?) {
-          clientErrorRetries = 0
+          if (isStale()) return
           lastPartialTranscript = ""
           Log.d(TAG, "SpeechRecognizer ready")
         }
@@ -346,6 +371,7 @@ class IrisAudioController(
         override fun onBeginningOfSpeech() {}
 
         override fun onRmsChanged(rmsdB: Float) {
+          if (isStale()) return
           // SpeechRecognizer emits ~ -2..10 dB; normalize roughly to 0..1 for the live mic bar.
           val norm = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
           _state.update { it.copy(micLevel = norm) }
@@ -354,11 +380,16 @@ class IrisAudioController(
         override fun onBufferReceived(buffer: ByteArray?) {}
 
         override fun onEndOfSpeech() {
+          if (isStale()) return
           _state.update { it.copy(isListening = false, micLevel = 0f) }
         }
 
         override fun onError(error: Int) {
-          val epoch = listenEpoch
+          if (isStale()) {
+            Log.d(TAG, "Ignoring stale SpeechRecognizer onError=$error")
+            return
+          }
+          val epoch = sessionEpoch
           val rescuedPartial = lastPartialTranscript.trim()
           lastPartialTranscript = ""
           val bypassWakeOnce = suppressWakeFilterOnce
@@ -407,7 +438,8 @@ class IrisAudioController(
         }
 
         override fun onResults(results: Bundle?) {
-          val epoch = listenEpoch
+          if (isStale()) return
+          val epoch = sessionEpoch
           clientErrorRetries = 0
           val bypassWakeOnce = suppressWakeFilterOnce
           suppressWakeFilterOnce = false
@@ -439,6 +471,7 @@ class IrisAudioController(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+          if (isStale()) return
           val partial =
               partialResults
                   ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -472,7 +505,7 @@ class IrisAudioController(
       WakeMatch.WakeWordOnly -> {
         suppressWakeFilterOnce = true
         _state.update { it.copy(isFollowUpWindow = true) }
-        playTone(ToneGenerator.TONE_PROP_BEEP)
+        playTone(ToneGenerator.TONE_PROP_BEEP2)
         beginRecognizerInternal(epoch, playStartTone = false)
         true
       }
@@ -494,54 +527,48 @@ class IrisAudioController(
 
   private fun matchWakeWord(raw: String): WakeMatch {
     if (!useWakeWordFilter) return WakeMatch.Query(raw)
-    val lower = raw.lowercase(Locale.US).trim()
-    val candidates =
+    val trimmed = raw.trim()
+    val lower = trimmed.lowercase(Locale.US)
+    val wakeRegex =
         if (wakeWord == "hey iris") {
-          listOf(
-              "hey iris",
-              "hi iris",
-              "ok iris",
-              "a iris",
-              "high iris",
-              "hey harris",
-              "hi harris",
-              "hey virus",
-              "hey ires",
-              "hey iries",
-              "hey sire",
-              "hey cyrus",
+          Regex(
+              """^(?:(?:hey|hi|ok|a|high|yeah)[,:\s]+(?:iris|harris|aries|ires|iries|virus|sire|cyrus|eris|irish|ice|it\s+is)|(?:iris|harris|aries|sire|cyrus))\b[,:;!?\s-]*""",
           )
         } else {
-          listOf(wakeWord)
+          Regex("""^${Regex.escape(wakeWord)}\b[,:;!?\s-]*""")
         }
-    for (candidate in candidates) {
-      val idx = lower.indexOf(candidate)
-      if (idx in 0..16) {
-        val after = raw.trim().substring(idx + candidate.length).trim(' ', ',', '.', ':', ';', '!', '?')
-        return if (after.isNotEmpty()) WakeMatch.Query(after) else WakeMatch.WakeWordOnly
-      }
+    wakeRegex.find(lower)?.let { match ->
+      val afterIdx = (match.range.last + 1).coerceAtMost(trimmed.length)
+      val after = trimmed.substring(afterIdx).trim(' ', ',', '.', ':', ';', '!', '?')
+      return if (after.isNotEmpty()) WakeMatch.Query(after) else WakeMatch.WakeWordOnly
     }
-    if (wakeWord == "hey iris") {
-      val prefixMatch = Regex("""^(?:iris|harris|aries|sire|cyrus)\b[,:;!?\s]*""").find(lower)
-      if (prefixMatch != null) {
-        val after =
-            raw.trim().substring(prefixMatch.value.length).trim(' ', ',', '.', ':', ';', '!', '?')
-        return if (after.isNotEmpty()) WakeMatch.Query(after) else WakeMatch.WakeWordOnly
-      }
+    val explicitIdx = lower.indexOf(wakeWord)
+    if (explicitIdx in 0..16) {
+      val afterIdx = (explicitIdx + wakeWord.length).coerceAtMost(trimmed.length)
+      val after = trimmed.substring(afterIdx).trim(' ', ',', '.', ':', ';', '!', '?')
+      return if (after.isNotEmpty()) WakeMatch.Query(after) else WakeMatch.WakeWordOnly
     }
     return WakeMatch.NotFound
   }
 
-  private fun playTone(tone: Int) {
+  private fun playTone(tone: Int, durationMs: Int = 140) {
     runCatching {
-      val gen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 60)
-      gen.startTone(tone, 120)
-      mainHandler.postDelayed({ gen.release() }, 200L)
+      val stream =
+          if (_state.value.bluetoothScoConnected) {
+            AudioManager.STREAM_VOICE_CALL
+          } else {
+            AudioManager.STREAM_MUSIC
+          }
+      val gen = ToneGenerator(stream, 95)
+      gen.startTone(tone, durationMs)
+      mainHandler.postDelayed({ runCatching { gen.release() } }, durationMs + 100L)
     }
   }
 
   fun shutdown() {
+    userCancelled = true
     listenEpoch += 1
+    recognizerSessionId += 1
     continuousLoop = false
     pendingFollowUp = false
     mainHandler.post {

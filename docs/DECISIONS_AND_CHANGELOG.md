@@ -4,6 +4,27 @@
 
 ---
 
+## Log Entry #22 — Stop ERROR_CLIENT Retry Loop, 1-Breath Wake Aliases & Glasses Chimes
+**Date:** 2026-12-15  
+**Trigger:** Field testing found 3 issues: (1) tapping Stop (`interrupt()`) in all 3 modes stopped briefly then restarted listening in an infinite `ERROR_CLIENT (5)` loop, (2) 1-breath `"Hey Iris, what is your name?"` transcribed over BT HFP as `"yeah it is what is your name"` and failed wake matching, and (3) detection chimes were silent inside the Ray-Ban Meta glasses speakers.
+
+### Changes Made
+- Updated `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Added `recognizerSessionId` + `userCancelled` guards evaluated at the top of every `RecognitionListener` callback (`isStale()`), and detached `onReadyForSpeech` from resetting `clientErrorRetries` so cancelling/stopping `SpeechRecognizer` never triggers stale `ERROR_CLIENT (5)` retries or restarts.
+  - Destroyed/rebound `SpeechRecognizer` cleanly inside `stopListening()` and `speak()` and released Bluetooth SCO (`clearAudioRoute()`) on stop when not speaking.
+  - Rewrote `matchWakeWord()` with a start-anchored regex matching punctuation variants (`"Hey, Iris, ..."`), phonetic BT HFP wake variants (`"yeah it is"`, `"hey it is"`, `"hey sire"`, etc.), and `"iris ..."` prefixes so **both** 1-breath (`"Hey Iris, what is your name?"`) and 2-step (`"Hey Iris"` -> pause -> question) work seamlessly.
+  - Updated `playTone()` to route chimes over `AudioManager.STREAM_VOICE_CALL` (when BT HFP SCO is connected) or `AudioManager.STREAM_MUSIC` (when on A2DP/media) at volume `95` *after* `routeGlassesScoIfAvailable()` settles, using `TONE_PROP_BEEP2` on 2-step wake detection and `TONE_PROP_ACK` on query dispatch.
+- Updated `android/app/src/main/java/com/ramprakash/iris/ui/IrisViewModel.kt`:
+  - `interrupt()` now also resets `listenMode` back to `ListenMode.PUSH_TO_TALK` so tapping Stop completely exits continuous modes.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Session-Scoped Listener ID** | `recognizerSessionId` + `userCancelled` checked on every callback | Reading global `listenEpoch` inside `onError` | Samsung `SpeechRecognizer.cancel()` emits async `ERROR_CLIENT (5)` after `stopListening()` returns; session-scoped cancellation ensures cancelled recognizers cannot retry or re-arm listening. |
+| **BT Stream-Aware Chimes** | `STREAM_VOICE_CALL` (SCO) / `STREAM_MUSIC` (A2DP) post-route at vol `95` | `STREAM_NOTIFICATION` pre-route at vol `60` | Samsung One UI + Ray-Ban Meta HFP does not route `STREAM_NOTIFICATION` tones into glasses earpieces during SCO communication mode; switching streams after SCO opens makes chimes clearly audible in the glasses. |
+
+---
+
 ## Log Entry #21 — Replace Pipe/AudioRecord Handoff with Epoch-Guarded Direct SpeechRecognizer
 **Date:** 2026-12-15  
 **Trigger:** Field testing found 3 issues: `Tap / Button` unexpectedly auto-listened (`Auto Follow-Up` default + unguarded callbacks), `Hey Iris` showed partial text then ignored/restarted, and `Hands-Free` chopped `"what is 8+8"` to `"what"`/`"what's in"`.
