@@ -10,13 +10,13 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #05070c;
+      background: radial-gradient(circle at 50% 42%, #111b2e 0%, #06090f 75%);
       touch-action: pan-y;
     }
     canvas {
       display: block;
-      width: 100%;
-      height: 100%;
+      width: 100% !important;
+      height: 100% !important;
     }
   </style>
 </head>
@@ -37,22 +37,38 @@
       lastY: 0,
     };
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    window.addEventListener('error', (e) => console.error('IRIS_3D_ERR:', e.message));
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    const initW = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 360);
+    const initH = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 240);
+    renderer.setSize(initW, initH, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.35;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     document.body.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x05070c);
-    scene.fog = new THREE.FogExp2(0x05070c, 0.055);
+    scene.fog = new THREE.FogExp2(0x060a12, 0.045);
 
-    const camera = new THREE.PerspectiveCamera(34, window.innerWidth / window.innerHeight, 0.1, 40);
-    camera.position.set(1.45, 0.68, 5.4);
-    camera.lookAt(0, -0.05, -0.35);
+    const camera = new THREE.PerspectiveCamera(35, initW / initH, 0.1, 40);
+    camera.position.set(1.35, 0.62, 5.15);
+    camera.lookAt(0, -0.08, -0.25);
+
+    function syncViewport() {
+      const w = Math.max(1, window.innerWidth || document.documentElement.clientWidth || renderer.domElement.clientWidth);
+      const h = Math.max(1, window.innerHeight || document.documentElement.clientHeight || renderer.domElement.clientHeight);
+      if (w > 1 && h > 1) {
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+      }
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => syncViewport()).observe(document.body);
+    }
 
     // Procedural Studio Softbox Environment (for authentic glossy Ray-Ban acetate reflections)
     function buildStudioEnv() {
@@ -64,19 +80,19 @@
         new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(intensity) });
 
       // Overhead softbox
-      const topPanel = new THREE.Mesh(new THREE.PlaneGeometry(14, 7), stripMat(0xffffff, 2.4));
+      const topPanel = new THREE.Mesh(new THREE.PlaneGeometry(14, 7), stripMat(0xffffff, 3.6));
       topPanel.position.set(0, 6.5, 1.5);
       topPanel.rotation.x = Math.PI / 2;
       envScene.add(topPanel);
 
       // Key light strip (upper-left)
-      const keyPanel = new THREE.Mesh(new THREE.PlaneGeometry(6, 9), stripMat(0xe0f2fe, 2.2));
+      const keyPanel = new THREE.Mesh(new THREE.PlaneGeometry(6, 9), stripMat(0xe0f2fe, 3.2));
       keyPanel.position.set(-5.5, 2.2, 4.5);
       keyPanel.lookAt(0, 0, 0);
       envScene.add(keyPanel);
 
       // Cool rim strip (right-rear)
-      const rimPanel = new THREE.Mesh(new THREE.PlaneGeometry(5, 8), stripMat(0x38bdf8, 2.0));
+      const rimPanel = new THREE.Mesh(new THREE.PlaneGeometry(5, 8), stripMat(0x38bdf8, 2.8));
       rimPanel.position.set(6.0, 2.0, -3.5);
       rimPanel.lookAt(0, 0, 0);
       envScene.add(rimPanel);
@@ -140,23 +156,23 @@
 
     // Shared PBR Materials
     const acetateMat = new THREE.MeshPhysicalMaterial({
-      color: 0x0c0f14,
-      roughness: 0.12,
-      metalness: 0.06,
+      color: 0x1b222c,
+      roughness: 0.14,
+      metalness: 0.1,
       clearcoat: 1.0,
       clearcoatRoughness: 0.05,
-      envMapIntensity: 1.65,
+      envMapIntensity: 2.2,
     });
 
     const lensMat = new THREE.MeshPhysicalMaterial({
-      color: 0x07171c,
+      color: 0x0b222b,
       roughness: 0.04,
-      metalness: 0.12,
+      metalness: 0.15,
       clearcoat: 1.0,
       clearcoatRoughness: 0.03,
       transparent: true,
-      opacity: 0.87,
-      envMapIntensity: 2.0,
+      opacity: 0.86,
+      envMapIntensity: 2.3,
     });
 
     const chromeMat = new THREE.MeshStandardMaterial({
@@ -359,12 +375,13 @@
       const group = new THREE.Group();
 
       const leatherMat = new THREE.MeshPhysicalMaterial({
-        color: 0x4b2c1a,
-        roughness: 0.76,
-        metalness: 0.04,
-        sheen: 0.45,
-        sheenRoughness: 0.6,
-        sheenColor: new THREE.Color(0x8c5c3e),
+        color: 0x734427,
+        roughness: 0.68,
+        metalness: 0.06,
+        sheen: 0.55,
+        sheenRoughness: 0.5,
+        sheenColor: new THREE.Color(0xc28a64),
+        envMapIntensity: 1.25,
       });
 
       const velvetMat = new THREE.MeshStandardMaterial({
@@ -462,11 +479,12 @@
     function buildStudioBust() {
       const bustGroup = new THREE.Group();
       const bustMat = new THREE.MeshPhysicalMaterial({
-        color: 0x1c2432,
-        roughness: 0.48,
-        metalness: 0.14,
-        clearcoat: 0.18,
-        clearcoatRoughness: 0.45,
+        color: 0x2c384d,
+        roughness: 0.45,
+        metalness: 0.16,
+        clearcoat: 0.22,
+        clearcoatRoughness: 0.38,
+        envMapIntensity: 1.4,
         transparent: true,
         opacity: 0,
       });
@@ -583,12 +601,23 @@
       },
     };
 
-    const clock = new THREE.Clock();
+    let lastMs = performance.now();
+    let elapsedTotal = 0;
 
     function animate() {
       requestAnimationFrame(animate);
-      const dt = Math.min(0.05, clock.getDelta());
-      const t = clock.elapsedTime;
+      const nowMs = performance.now();
+      const dt = Math.min(0.05, (nowMs - lastMs) / 1000);
+      lastMs = nowMs;
+      elapsedTotal += dt;
+      const t = elapsedTotal;
+
+      // Guarantee camera matches current WebView container size after Compose layout passes
+      const cw = renderer.domElement.clientWidth || window.innerWidth;
+      const ch = renderer.domElement.clientHeight || window.innerHeight;
+      if (cw > 1 && ch > 1 && Math.abs(camera.aspect - cw / ch) > 0.01) {
+        syncViewport();
+      }
 
       // Smoothly move state.progress toward state.targetStage (0..2)
       const diff = state.targetStage - state.progress;
@@ -692,16 +721,8 @@
       renderer.render(scene, camera);
     }
 
-    window.addEventListener('resize', () => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      if (w > 0 && h > 0) {
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h);
-      }
-    });
-
+    window.addEventListener('resize', syncViewport);
+    console.log('IRIS_STAGE_READY', initW, initH);
     animate();
   </script>
 </body>

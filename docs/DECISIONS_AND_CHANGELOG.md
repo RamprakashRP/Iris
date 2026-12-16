@@ -4,6 +4,25 @@
 
 ---
 
+## Log Entry #35 — Fix Blank WebView 3D Viewport (`NaN` Camera Aspect / Hardware Layer) & Studio Lighting Contrast
+**Date:** 2026-12-16  
+**Trigger:** Three.js stage appeared blank on S26 Ultra; Chromium logs confirmed Three.js loaded, exposing a `0x0` initial `AndroidView(WebView)` layout causing `camera.aspect = NaN` plus missing `MATCH_PARENT` LayoutParams and dark-on-dark frame contrast.
+
+### Changes Made
+- **`glasses_stage.html`:**
+  - Replaced `window.innerWidth / window.innerHeight` initialization with `Math.max(1, ...)` guards, `ResizeObserver`, and client-size resync inside `animate()` so `PerspectiveCamera.aspect` never turns `NaN`.
+  - Switched `THREE.Clock` -> `performance.now()` and `PCFSoftShadowMap` -> `PCFShadowMap` for Three.js r183 compatibility.
+  - Enhanced studio HDRI softboxes, glossy Wayfarer rim contrast (`0x1b222c`), camel-leather sheen (`0x734427`), and sculpted bust illumination (`0x2c384d`).
+- **`GlassesSceneCard.kt`:**
+  - Set `ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)`, `View.LAYER_TYPE_HARDWARE`, and `WebChromeClient` (`IrisWebGL` logs) on `WebView`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **`ResizeObserver` + Safe `initW/H` Guard** | Dynamic WebView size polling & `MATCH_PARENT` hardware layer | Single `load` `window.innerWidth` read | Compose `AndroidView` mounts `WebView` at `0x0` before measure pass completes; `0/0` poisoned Three.js's projection matrix with `NaN`. |
+
+---
+
 ## Log Entry #34 — Realistic Three.js WebGL2 PBR 3D Ray-Ban Meta Studio Stage
 **Date:** 2026-12-16  
 **Trigger:** User requested replacing the stylized 2D/3D vector bust & glasses with a realistic, Meta-app-grade 3D Ray-Ban Meta + leather charging case + sculptural mannequin bust (with true side temples, `360°` spin, and hinged arm folding into/out of the box).

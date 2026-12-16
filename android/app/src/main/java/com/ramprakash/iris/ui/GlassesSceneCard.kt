@@ -2,6 +2,10 @@ package com.ramprakash.iris.ui
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -195,12 +199,25 @@ fun GlassesSceneCard(state: IrisUiState) {
                       .build()
 
               WebView(ctx).apply {
+                layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 setBackgroundColor(AndroidColor.parseColor("#05070C"))
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = false
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
+                webChromeClient =
+                    object : WebChromeClient() {
+                      override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
+                        android.util.Log.d("IrisWebGL", "${msg.messageLevel()}: ${msg.message()}")
+                        return true
+                      }
+                    }
                 webViewClient =
                     object : WebViewClient() {
                       override fun shouldInterceptRequest(
