@@ -6,11 +6,14 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.types.Permission
 import com.meta.wearable.dat.core.types.PermissionStatus
+import com.ramprakash.iris.diagnostics.IrisDiagnostics
+import com.ramprakash.iris.service.IrisCompanionService
 import com.ramprakash.iris.ui.IrisAppRoot
 import com.ramprakash.iris.ui.IrisViewModel
 import kotlin.coroutines.resume
@@ -40,11 +43,37 @@ class MainActivity : ComponentActivity() {
         wearablesPermContinuation = null
       }
 
+  private val companionAssociationLauncher =
+      registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        IrisCompanionService.rememberAssociatedDevices(this)
+        viewModel.refreshSystemHealth()
+      }
+
+  fun linkGlassesForAutoWake() {
+    IrisCompanionService.requestGlassesAssociation(
+        activity = this,
+        onIntentSender = { sender ->
+          runCatching {
+            companionAssociationLauncher.launch(IntentSenderRequest.Builder(sender).build())
+          }
+        },
+        onFailure = { msg -> IrisDiagnostics.log("CDM", msg) },
+    )
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    viewModel.onUiTaskAttached()
     viewModel.attachWearablesPermissionRequester { perm -> requestWearablesPermission(perm) }
     setContent { IrisAppRoot(viewModel = viewModel, activity = this) }
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+    if (!isChangingConfigurations) {
+      viewModel.onUiTaskDetached(fromTaskRemoved = false)
+    }
   }
 
   override fun onResume() {

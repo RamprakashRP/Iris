@@ -38,6 +38,18 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
     runtime.setMasterActive(enabled)
   }
 
+  fun onUiTaskAttached() {
+    runtime.onUiTaskAttached()
+  }
+
+  fun onUiTaskDetached(fromTaskRemoved: Boolean) {
+    runtime.onUiTaskDetached(fromTaskRemoved)
+  }
+
+  fun setAutoWakeOnBluetooth(enabled: Boolean) {
+    runtime.setAutoWakeOnBluetooth(enabled)
+  }
+
   fun updateServerSettings(
       homeHost: String,
       awayHost: String,

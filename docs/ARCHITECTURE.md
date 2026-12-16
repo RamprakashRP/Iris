@@ -31,7 +31,9 @@ Iris (**Project 1**) is intentionally built as a decoupled **hardware I/O bridge
 |---|---|
 | `MainActivity.kt` | Requests Android runtime permissions (`BLUETOOTH_CONNECT`, `RECORD_AUDIO`, `POST_NOTIFICATIONS`), refreshes Samsung One UI health state on resume, and handles `Wearables.RequestPermissionContract` for glasses camera access. |
 | `runtime/IrisRuntime.kt` | Process-scoped singleton initialized by `IrisApplication` owning `WearablesManager`, `IrisBridgeClient`, `IrisAudioController`, and the single `masterEnabled` switch so Iris survives Recents swipe-close (`M5.5`). |
-| `service/IrisForegroundService.kt` | `START_STICKY` (`connectedDevice\|microphone`) foreground service with wake lock and a 1-tap `Stop (Stock Mode)` notification action (`M5.5`). |
+| `service/IrisForegroundService.kt` | `START_STICKY` (`connectedDevice\|microphone` with `connectedDevice` background-wake fallback) service keeping Iris alive while UI/Recents or glasses are active; shuts down on `onTaskRemoved` if no glasses are connected (`M5.5`). |
+| `service/GlassesBluetoothReceiver.kt` | Listens for Meta / Ray-Ban Bluetooth ACL + Headset/A2DP connect/disconnect events to wake Iris when glasses connect and put Iris to standby sleep when closed & disconnected. |
+| `service/IrisCompanionService.kt` | Android `CompanionDeviceService` supporting 1-tap `Link BT Auto-Wake` association for OS-sanctioned Android 14+ background wake on glasses connect. |
 | `service/IrisTileService.kt` | Samsung Quick Settings tile (`Iris Glasses`) toggling `Active` vs `Stock Mode` from anywhere on the phone (`M5.5`). |
 | `service/SystemHealthHelper.kt` | Checks One UI Unrestricted battery status & permissions with 1-tap Settings shortcuts (`M5.4`). |
 | `diagnostics/IrisDiagnostics.kt` | Thread-safe in-memory ring buffer + `256 KB` rotating disk logs under `filesDir/logs/iris.log` (`M5.3`). |

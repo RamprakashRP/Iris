@@ -14,6 +14,8 @@ import com.ramprakash.iris.network.BridgeEvent
 import com.ramprakash.iris.network.BridgeStatus
 import com.ramprakash.iris.network.ConnectionState
 import com.ramprakash.iris.network.IrisBridgeClient
+import com.ramprakash.iris.service.IrisBluetoothHelper
+import com.ramprakash.iris.service.IrisCompanionService
 import com.ramprakash.iris.service.IrisForegroundService
 import com.ramprakash.iris.service.IrisTileService
 import com.ramprakash.iris.service.SystemHealthHelper
@@ -25,7 +27,9 @@ import com.ramprakash.iris.wearables.WearablesManager
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +59,8 @@ data class ChatMessage(
 
 data class IrisUiState(
     val masterEnabled: Boolean = true,
+    val autoWakeOnBluetooth: Boolean = true,
+    val standbySleeping: Boolean = false,
     val homeHost: String = "",
     val awayHost: String = "",
     val port: String = "8765",
@@ -152,6 +158,7 @@ class IrisRuntime(context: Context) {
       MutableStateFlow(
           IrisUiState(
               masterEnabled = prefs.getBoolean("master_enabled", true),
+              autoWakeOnBluetooth = prefs.getBoolean("auto_wake_bt", true),
               homeHost = prefs.getString("home_host", "") ?: "",
               awayHost = prefs.getString("away_host", "") ?: "",
               port = prefs.getString("port", "8765") ?: "8765",
@@ -179,6 +186,9 @@ class IrisRuntime(context: Context) {
   private var forceVisionNextUtterance = false
   private var buttonSessionArmedOnce = false
   private var lastAssistantReply: String? = null
+  @Volatile private var isUiTaskAlive = false
+  private var hadActiveGlassesSeen = false
+  private var sleepCheckJob: Job? = null
   @Volatile private var requestWearablesPermission: (suspend (Permission) -> PermissionStatus)? = null
 
   init {
@@ -195,7 +205,15 @@ class IrisRuntime(context: Context) {
       wearables.status.collect { g ->
         _uiState.update { it.copy(glasses = g) }
         audio.setExternalPcmSourceActive(g.nativeAudioActive)
+        if (g.hasActiveDevice) {
+          hadActiveGlassesSeen = true
+          sleepCheckJob?.cancel()
+        } else if (hadActiveGlassesSeen && !isUiTaskAlive && _uiState.value.masterEnabled) {
+          hadActiveGlassesSeen = false
+          scheduleStandbySleepCheck("Glasses session inactive while UI closed")
+        }
         if (_uiState.value.masterEnabled &&
+            !_uiState.value.standbySleeping &&
             _uiState.value.hardwareButtonsEnabled &&
             !buttonSessionArmedOnce &&
             g.hasActiveDevice &&
@@ -332,10 +350,107 @@ class IrisRuntime(context: Context) {
       }
     }
 
-    if (_uiState.value.masterEnabled &&
-        (_uiState.value.homeHost.isNotBlank() || _uiState.value.awayHost.isNotBlank())) {
-      connectServer()
+    IrisCompanionService.rememberAssociatedDevices(appContext)
+  }
+
+  fun onUiTaskAttached() {
+    isUiTaskAlive = true
+    sleepCheckJob?.cancel()
+    if (_uiState.value.masterEnabled) {
+      wakeFromStandby("MainActivity opened / kept in Recents", fromBackgroundWake = false)
     }
+  }
+
+  fun onUiTaskDetached(fromTaskRemoved: Boolean) {
+    isUiTaskAlive = false
+    if (!_uiState.value.masterEnabled) return
+    val label = if (fromTaskRemoved) "Swiped from Recents" else "Activity destroyed"
+    evaluateStandbySleepNow(label)
+  }
+
+  fun onGlassesBluetoothConnected(address: String) {
+    if (address.isNotBlank()) IrisBluetoothHelper.rememberAddress(appContext, address)
+    if (!_uiState.value.masterEnabled || !_uiState.value.autoWakeOnBluetooth) {
+      IrisDiagnostics.log("BT", "Ignored BT connect (master=${_uiState.value.masterEnabled}, autoWake=${_uiState.value.autoWakeOnBluetooth})")
+      return
+    }
+    sleepCheckJob?.cancel()
+    wakeFromStandby("Glasses Bluetooth connected", fromBackgroundWake = !isUiTaskAlive)
+  }
+
+  fun onGlassesBluetoothDisconnected() {
+    if (isUiTaskAlive || !_uiState.value.masterEnabled || !_uiState.value.autoWakeOnBluetooth) return
+    scheduleStandbySleepCheck("Glasses Bluetooth disconnected")
+  }
+
+  fun setAutoWakeOnBluetooth(enabled: Boolean) {
+    prefs.edit().putBoolean("auto_wake_bt", enabled).apply()
+    _uiState.update { it.copy(autoWakeOnBluetooth = enabled) }
+    if (!enabled && !isUiTaskAlive) {
+      evaluateStandbySleepNow("Auto-wake disabled while UI closed")
+    }
+  }
+
+  private fun scheduleStandbySleepCheck(reason: String) {
+    sleepCheckJob?.cancel()
+    sleepCheckJob =
+        runtimeScope.launch {
+          delay(3_000L)
+          if (!isUiTaskAlive) {
+            evaluateStandbySleepNow(reason)
+          }
+        }
+  }
+
+  private fun evaluateStandbySleepNow(reason: String) {
+    if (isUiTaskAlive) return
+    val glassesActive =
+        wearables.status.value.hasActiveDevice ||
+            wearables.status.value.mockEnabled ||
+            IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
+    if (!glassesActive) {
+      sleepToStandby(reason)
+    } else {
+      IrisDiagnostics.log("Lifecycle", "Staying active ($reason — glasses still connected)")
+    }
+  }
+
+  private fun wakeFromStandby(reason: String, fromBackgroundWake: Boolean) {
+    if (!_uiState.value.masterEnabled) return
+    val wasSleeping = _uiState.value.standbySleeping
+    _uiState.update { it.copy(standbySleeping = false) }
+    if (wasSleeping || fromBackgroundWake) {
+      IrisDiagnostics.log("Lifecycle", "Waking Iris ($reason)")
+    }
+    ensureBackgroundServiceRunningIfPermitted(fromBackgroundWake = fromBackgroundWake)
+    wearables.ensureInitialized()
+    val s = _uiState.value
+    if (s.homeHost.isNotBlank() || s.awayHost.isNotBlank()) {
+      if (s.bridge.state == ConnectionState.DISCONNECTED) {
+        connectServer()
+      }
+    }
+    IrisTileService.requestRefresh(appContext)
+  }
+
+  private fun sleepToStandby(reason: String) {
+    IrisDiagnostics.log("Lifecycle", "Entering battery standby sleep: $reason")
+    stopLiveSession()
+    audio.stopSpeaking()
+    audio.stopListening()
+    bridge.disconnect()
+    buttonSessionArmedOnce = false
+    wearables.stopCameraAndSession()
+    IrisForegroundService.stop(appContext)
+    _uiState.update {
+      it.copy(
+          standbySleeping = true,
+          listenMode = ListenMode.PUSH_TO_TALK,
+          pocketServiceEnabled = false,
+          isSending = false,
+      )
+    }
+    IrisTileService.requestRefresh(appContext)
   }
 
   fun attachWearablesPermissionRequester(requester: (suspend (Permission) -> PermissionStatus)?) {
@@ -349,9 +464,9 @@ class IrisRuntime(context: Context) {
 
   fun onRuntimePermissionsGranted() {
     refreshSystemHealth()
-    if (_uiState.value.masterEnabled) {
-      wearables.ensureInitialized()
-      ensureBackgroundServiceRunningIfPermitted()
+    if (_uiState.value.masterEnabled &&
+        (isUiTaskAlive || IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext))) {
+      wakeFromStandby("Permissions granted", fromBackgroundWake = !isUiTaskAlive)
     }
   }
 
@@ -362,11 +477,17 @@ class IrisRuntime(context: Context) {
    */
   fun setMasterActive(enabled: Boolean): Boolean {
     prefs.edit().putBoolean("master_enabled", enabled).apply()
-    _uiState.update { it.copy(masterEnabled = enabled, bannerError = null) }
+    _uiState.update { it.copy(masterEnabled = enabled, standbySleeping = false, bannerError = null) }
     IrisDiagnostics.log("Master", if (enabled) "Iris turned ON" else "Iris turned OFF (glasses stock)")
 
     if (enabled) {
-      val serviceStarted = ensureBackgroundServiceRunningIfPermitted()
+      val btConnected = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
+      if (!isUiTaskAlive && !btConnected) {
+        _uiState.update { it.copy(standbySleeping = true) }
+        IrisTileService.requestRefresh(appContext)
+        return true
+      }
+      val serviceStarted = ensureBackgroundServiceRunningIfPermitted(fromBackgroundWake = !isUiTaskAlive)
       wearables.ensureInitialized()
       val s = _uiState.value
       if (s.homeHost.isNotBlank() || s.awayHost.isNotBlank()) {
@@ -375,6 +496,7 @@ class IrisRuntime(context: Context) {
       IrisTileService.requestRefresh(appContext)
       return serviceStarted
     } else {
+      sleepCheckJob?.cancel()
       stopLiveSession()
       audio.stopSpeaking()
       audio.stopListening()
@@ -398,14 +520,14 @@ class IrisRuntime(context: Context) {
     _uiState.update { it.copy(pocketServiceEnabled = running) }
   }
 
-  private fun ensureBackgroundServiceRunningIfPermitted(): Boolean {
+  private fun ensureBackgroundServiceRunningIfPermitted(fromBackgroundWake: Boolean = false): Boolean {
     val health = SystemHealthHelper.check(appContext)
     _uiState.update { it.copy(systemHealth = health) }
     if (!health.recordAudioGranted || !health.bluetoothConnectGranted) {
       IrisDiagnostics.log("Service", "Deferring FGS start until mic + BT permissions are granted")
       return false
     }
-    val started = IrisForegroundService.start(appContext)
+    val started = IrisForegroundService.start(appContext, fromBackgroundWake = fromBackgroundWake)
     if (started) {
       _uiState.update { it.copy(pocketServiceEnabled = true) }
     }

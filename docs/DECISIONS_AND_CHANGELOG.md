@@ -4,6 +4,24 @@
 
 ---
 
+## Log Entry #30 — Battery-Smart Bluetooth Wake & Auto-Sleep Standby (`M5.5` Refinement)
+**Date:** 2026-12-16  
+**Trigger:** User requested that Iris **not** stay running forever in the background when not manually opened: keep searching/running whenever `MainActivity` is open or kept in Recent Tabs, shut off completely when swiped closed and glasses are disconnected, and automatically wake up when Ray-Ban Meta connects over Bluetooth (or Companion Device Manager).
+
+### Changes Made
+- Added `android/app/src/main/java/com/ramprakash/iris/service/GlassesBluetoothReceiver.kt` (`IrisBluetoothHelper` + `GlassesBluetoothReceiver`) watching `ACL_CONNECTED`, `ACL_DISCONNECTED`, `BluetoothHeadset`, and `BluetoothA2dp` connection state changes for Ray-Ban / Meta / Oakley / remembered MAC addresses.
+- Added `android/app/src/main/java/com/ramprakash/iris/service/IrisCompanionService.kt` (`CompanionDeviceService` + `REQUEST_COMPANION_RUN_IN_BACKGROUND` / `REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND` in `AndroidManifest.xml`) so users can optionally link glasses for Android 14+ background FGS exemption via **Link BT Auto-Wake**.
+- Updated `IrisForegroundService.kt` (`onTaskRemoved` + safe Android 14+ `connectedDevice` background-wake fallback / tap notification), `IrisRuntime.kt` (`isUiTaskAlive`, `autoWakeOnBluetooth`, `evaluateStandbySleepNow`, 3s disconnect debounce, `sleepToStandby`, `wakeFromStandby`), `MainActivity.kt`, `IrisViewModel.kt`, and `IrisScreen.kt`.
+- Updated `README.md` and `docs/ARCHITECTURE.md`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Event-Driven Sleep/Wake** | Shut down DAT + WS + FGS on swipe-close/BT disconnect; wake on BT connect (`ACL` / `Profile` / `CDM`) | Forever-running `START_STICKY` FGS polling DAT | Eliminates all idle battery drain when glasses sit in the charging case while still keeping full search active whenever the app is open or sitting in Recents. |
+| **Android 14+ Background FGS Fallback** | `connectedDevice\|microphone` -> fallback `connectedDevice` -> tap notification | Unconditional `startForeground(microphone)` | Prevents `ForegroundServiceStartNotAllowedException` if One UI denies background microphone FGS before `CompanionDeviceManager` association is granted. |
+
+---
+
 ## Log Entry #29 — Module 5: Reliability, Security & True App-Closed Background Mode (M5.1 – M5.5)
 **Date:** 2026-12-16  
 **Trigger:** User requested starting **Module 5** to harden network handoffs, bridge TLS/interface security, on-device logs, Samsung One UI battery health, and app-closed background operation with a single master stock-mode toggle.

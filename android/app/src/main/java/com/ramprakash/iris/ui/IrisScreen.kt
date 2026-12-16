@@ -173,6 +173,10 @@ fun IrisAppRoot(
                 onToggleMock = { viewModel.toggleMockGlasses() },
                 onToggleHardwareButtons = { viewModel.toggleHardwareButtons() },
                 onToggleNativePcm = { viewModel.toggleNativePcmAudio() },
+                onToggleAutoWakeBt = { viewModel.setAutoWakeOnBluetooth(it) },
+                onLinkAutoWake = {
+                  (activity as? com.ramprakash.iris.MainActivity)?.linkGlassesForAutoWake()
+                },
             )
           }
 
@@ -277,7 +281,7 @@ private fun HeaderStatusCard(
           Text("IRIS", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
           Text(
               if (state.masterEnabled) {
-                "Active (runs even if UI closed)"
+                "Active while open or glasses BT connected"
               } else {
                 "OFF — Glasses in normal stock mode"
               },
@@ -633,6 +637,8 @@ private fun GlassesCard(
     onToggleMock: () -> Unit,
     onToggleHardwareButtons: () -> Unit,
     onToggleNativePcm: () -> Unit,
+    onToggleAutoWakeBt: (Boolean) -> Unit,
+    onLinkAutoWake: () -> Unit,
 ) {
   Card(
       colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
@@ -655,9 +661,25 @@ private fun GlassesCard(
         } else {
           OutlinedButton(onClick = onDisconnectGlasses) { Text("Disconnect Glasses") }
         }
+        OutlinedButton(onClick = onLinkAutoWake) { Text("Link BT Auto-Wake") }
         OutlinedButton(onClick = onToggleMock) {
           Text(if (state.glasses.mockEnabled) "Disable Mock" else "Mock Glasses")
         }
+      }
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("Auto-Sleep When Glasses Off", style = MaterialTheme.typography.bodyMedium)
+          Text(
+              "Shuts down when closed & glasses disconnect; wakes when glasses BT connects",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        Switch(checked = state.autoWakeOnBluetooth, onCheckedChange = onToggleAutoWakeBt)
       }
       Row(
           modifier = Modifier.fillMaxWidth(),
