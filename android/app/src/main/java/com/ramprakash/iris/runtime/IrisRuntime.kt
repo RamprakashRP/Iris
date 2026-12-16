@@ -61,6 +61,7 @@ data class IrisUiState(
     val masterEnabled: Boolean = true,
     val autoWakeOnBluetooth: Boolean = true,
     val standbySleeping: Boolean = false,
+    val btAudioConnected: Boolean = false,
     val homeHost: String = "",
     val awayHost: String = "",
     val port: String = "8765",
@@ -370,6 +371,7 @@ class IrisRuntime(context: Context) {
 
   fun onGlassesBluetoothConnected(address: String) {
     if (address.isNotBlank()) IrisBluetoothHelper.rememberAddress(appContext, address)
+    _uiState.update { it.copy(btAudioConnected = true) }
     if (!_uiState.value.masterEnabled || !_uiState.value.autoWakeOnBluetooth) {
       IrisDiagnostics.log("BT", "Ignored BT connect (master=${_uiState.value.masterEnabled}, autoWake=${_uiState.value.autoWakeOnBluetooth})")
       return
@@ -379,6 +381,7 @@ class IrisRuntime(context: Context) {
   }
 
   fun onGlassesBluetoothDisconnected() {
+    _uiState.update { it.copy(btAudioConnected = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)) }
     if (isUiTaskAlive || !_uiState.value.masterEnabled || !_uiState.value.autoWakeOnBluetooth) return
     scheduleStandbySleepCheck("Glasses Bluetooth disconnected")
   }
@@ -459,7 +462,8 @@ class IrisRuntime(context: Context) {
 
   fun refreshSystemHealth() {
     val health = SystemHealthHelper.check(appContext)
-    _uiState.update { it.copy(systemHealth = health) }
+    val btConnected = IrisBluetoothHelper.isAnyGlassesAudioConnected(appContext)
+    _uiState.update { it.copy(systemHealth = health, btAudioConnected = btConnected) }
   }
 
   fun onRuntimePermissionsGranted() {
@@ -742,7 +746,14 @@ class IrisRuntime(context: Context) {
   }
 
   fun clearError() {
+    wearables.clearError()
+    audio.clearError()
+    bridge.clearError()
     _uiState.update { it.copy(bannerError = null) }
+  }
+
+  fun clearMessages() {
+    _uiState.update { it.copy(messages = emptyList()) }
   }
 
   fun clearDiagnostics() {

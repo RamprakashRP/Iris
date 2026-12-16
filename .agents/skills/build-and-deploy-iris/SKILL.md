@@ -31,9 +31,9 @@ Expected output: `android/app/build/outputs/apk/debug/app-debug.apk`.
    ```powershell
    adb devices
    ```
-2. Install APK:
+2. Install APK (target `--user 0` so Samsung Secure Folder / Dual Apps does not create a duplicate icon):
    ```powershell
-   adb install -r app\build\outputs\apk\debug\app-debug.apk
+   adb install -r --user 0 app\build\outputs\apk\debug\app-debug.apk
    ```
 3. (Optional) Watch live Iris logs:
    ```powershell

@@ -149,6 +149,10 @@ class WearablesManager(
   @Volatile var hardwareButtonsEnabled: Boolean = true
   @Volatile var nativePcmAudioEnabled: Boolean = false
 
+  fun clearError() {
+    _status.update { it.copy(lastError = null) }
+  }
+
   fun ensureInitialized(): Boolean {
     if (initialized) return true
     if (sdkInitializedInProcess) {

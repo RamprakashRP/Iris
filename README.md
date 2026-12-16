@@ -25,10 +25,11 @@ Ray-Ban Meta Gen 2 ──Bluetooth──▶ Samsung S26 Ultra (Iris APK) ──W
 
 ---
 
-## Features (Modules 1 – 5)
+## Features (Modules 1 – 6)
 
 - **100% Windows + Android Native:** No Mac, no Xcode, no iPhone, and no 7-day Apple sideload expiry.
 - **Meta Wearables DAT SDK `1.1.1`:** Uses Maven Central artifacts (`mwdat-core`, `mwdat-camera`, `mwdat-inputs`, `mwdat-mockdevice`) with Developer Mode support.
+- **3D-Style Animated Ray-Ban Meta Visualizer & Custom Adaptive Icon (`M6.2` / `M6.4` / `M6.5`):** Interactive Compose Canvas visualizer smoothly animating **Mannequin Wearing** <-> **Flying Off / Removed** <-> **Charging Case Dock** (and reverse) driven by live DAT/Bluetooth state, plus quick-action prompt chips, clear chat, and One UI themed icon support.
 - **Battery-Smart App-Closed Mode + Single Master Toggle (`M5.5`):** Keeps searching & listening anytime Iris is open or kept in Recent Tabs. When swiped closed from Recents, Iris **completely shuts down** if glasses aren't connected — then wakes automatically via Bluetooth / Companion Device (`GlassesBluetoothReceiver` + `IrisCompanionService`) when Ray-Ban Meta powers on and connects (`Auto-Sleep When Glasses Off`), returning glasses immediately to stock whenever the **Master Switch**, notification **Stop (Stock Mode)**, or **`Iris Glasses`** Quick Settings tile is toggled OFF.
 - **Instant Wi-Fi / 5G / Tailscale Handoff & Security (`M5.1` / `M5.2`):** `ConnectivityManager.NetworkCallback` re-probes Home vs. Away endpoints on network transitions without waiting for ping timeout, with optional TLS (`wss://`) and LAN/Tailscale-only bridge binding (`auto-private` / `tailscale-only`).
 - **Samsung One UI Health Check & Rotating Logs (`M5.3` / `M5.4`):** In-app card detecting `IGNORE_BATTERY_OPTIMIZATIONS` / Unrestricted battery status with 1-tap Settings shortcut, plus `256 KB` rotating diagnostics logs (`Copy` / `Share`).

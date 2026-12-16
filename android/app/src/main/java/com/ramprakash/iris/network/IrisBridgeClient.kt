@@ -178,6 +178,10 @@ class IrisBridgeClient(
     IrisDiagnostics.log("Bridge", "Disconnected by user")
   }
 
+  fun clearError() {
+    _status.update { it.copy(lastError = null) }
+  }
+
   fun sendQuery(
       text: String,
       imageJpeg: ByteArray?,

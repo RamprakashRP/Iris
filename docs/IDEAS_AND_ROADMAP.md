@@ -65,10 +65,21 @@
 
 ---
 
-## Module 6 — Project 2 Integration (Personal AI Agent Bridge)
+## Module 6 — Interactive UI, App Polish & 3D Ray-Ban Meta Visualizer
+*Goal: Make Iris visually alive, tactile, cleanly branded, and crystal clear about glasses state.*
+
+- [x] **M6.1** **Button Audit & Error Dismiss Fix:** Fix `Dismiss` so it clears errors across `bannerError`, `WearablesManager`, `IrisAudioController`, and `IrisBridgeClient`, and audit every toggle, chip, notification action, and button handler.
+- [x] **M6.2** **Custom Iris Adaptive Launcher Icon:** Replace the basic monochrome eye vector with a layered cyan/obsidian Iris smart-glasses aperture logo + Android 13+ `<monochrome>` One UI themed icon support.
+- [x] **M6.3** **Single-User APK Install Hygiene (Dual-App Fix):** Target `--user 0` cleanly in deploy scripts/docs so Samsung Multi-User / Secure Folder (`user 150`) does not mirror a duplicate Iris launcher icon.
+- [x] **M6.4** **Animated 3D-Style Ray-Ban Meta Visualizer (`GlassesSceneCard`):** Interactive Compose `Canvas` 3D perspective scene smoothly animating transitions across all 3 physical states (**Wearing on Mannequin Head** <-> **Flying Off / Unfolded Glasses** <-> **Docking Inside Charging Case** and reverse) driven by live DAT/Bluetooth/Audio state, plus interactive state scrubber/preview.
+- [x] **M6.5** **Lively UI & Quick Interactions:** Live animated audio equalizer bars, glowing status chips, 1-tap quick-prompt chips (*"What am I looking at?"*, *"Read this"*, *"Weather"*, *"Check battery"*, *"Note to self"*), and Clear Chat button.
+
+---
+
+## Module 7 — Project 2 Integration (Personal AI Agent Bridge)
 *Goal: Connect Iris (Project 1) cleanly to your separate Personal AI Agent (Project 2).*
 
-- [ ] **M6.1** **Unified Agent Protocol v2:** Extend WebSocket schema with `sessionId`, `deviceId: "glasses"`, `approvalRequired`, and streaming text/audio chunks.
-- [ ] **M6.2** **Action Approval Gate on Phone/Glasses:** Sensitive actions requested by voice (sending emails, deleting files, payments, running PC commands) pause and request either a voice confirmation code or a Samsung push-notification tap before Project 2 executes them.
-- [ ] **M6.3** **Home Visual Reference Memory:** Walk around rooms taking reference photos (*"this is my desk lamp"*) so Project 2 resolves *"turn off that lamp"* accurately.
-- [ ] **M6.4** **Location Context & Live Tools (Weather / Web / Calendar):** Pass optional phone city/GPS context (when permitted) and wire live weather/web/calendar tools in Project 2 so queries like *"What is the weather?"* answer with real-time local data instead of asking for your location.
+- [ ] **M7.1** **Unified Agent Protocol v2:** Extend WebSocket schema with `sessionId`, `deviceId: "glasses"`, `approvalRequired`, and streaming text/audio chunks.
+- [ ] **M7.2** **Action Approval Gate on Phone/Glasses:** Sensitive actions requested by voice (sending emails, deleting files, payments, running PC commands) pause and request either a voice confirmation code or a Samsung push-notification tap before Project 2 executes them.
+- [ ] **M7.3** **Home Visual Reference Memory:** Walk around rooms taking reference photos (*"this is my desk lamp"*) so Project 2 resolves *"turn off that lamp"* accurately.
+- [ ] **M7.4** **Location Context & Live Tools (Weather / Web / Calendar):** Pass optional phone city/GPS context (when permitted) and wire live weather/web/calendar tools in Project 2 so queries like *"What is the weather?"* answer with real-time local data instead of asking for your location.

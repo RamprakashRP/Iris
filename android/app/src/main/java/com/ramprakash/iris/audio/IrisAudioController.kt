@@ -161,6 +161,10 @@ class IrisAudioController(
     wakeWord = word.trim().lowercase(Locale.US).ifEmpty { "hey iris" }
   }
 
+  fun clearError() {
+    _state.update { it.copy(error = null) }
+  }
+
   fun setSpeechStyle(rate: Float, pitch: Float = 1.0f) {
     speechRate = rate.coerceIn(0.7f, 1.5f)
     speechPitch = pitch.coerceIn(0.8f, 1.25f)

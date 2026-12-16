@@ -152,6 +152,10 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
     runtime.clearError()
   }
 
+  fun clearMessages() {
+    runtime.clearMessages()
+  }
+
   fun clearDiagnostics() {
     runtime.clearDiagnostics()
   }

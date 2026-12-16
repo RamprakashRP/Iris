@@ -3,7 +3,47 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Subtle outer orbital halo -->
     <path
-        android:fillColor="#38BDF8"
-        android:pathData="M54,32C40.7,32 29.4,40.4 25,54c4.4,13.6 15.7,22 29,22s24.6,-8.4 29,-22C78.6,40.4 67.3,32 54,32zM54,67c-7.2,0 -13,-5.8 -13,-13s5.8,-13 13,-13s13,5.8 13,13S61.2,67 54,67zM54,46c-4.4,0 -8,3.6 -8,8s3.6,8 8,8s8,-3.6 8,-8S58.4,46 54,46z" />
+        android:fillColor="#00000000"
+        android:pathData="M54,20a34,34 0 1,0 0,68a34,34 0 1,0 0,-68"
+        android:strokeWidth="1.5"
+        android:strokeColor="#2638BDF8" />
+    <!-- Wayfarer smart-glasses frame silhouette -->
+    <path
+        android:fillColor="#111827"
+        android:pathData="M24,42c0,-3.5 2.8,-6 6.5,-6h15.5c3,0 5,1.6 6,3.2h4c1,-1.6 3,-3.2 6,-3.2h15.5c3.7,0 6.5,2.5 6.5,6v8c0,8 -6.2,14 -14,14c-6.8,0 -11.5,-4 -13.3,-9.5h-5.4C49.5,60 44.8,64 38,64c-7.8,0 -14,-6 -14,-14V42z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#38BDF8" />
+    <!-- Left cyan camera/iris lens -->
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M38,49m-8,0a8,8 0 1,0 16,0a8,8 0 1,0 -16,0" />
+    <path
+        android:fillColor="#062235"
+        android:pathData="M38,49m-4.2,0a4.2,4.2 0 1,0 8.4,0a4.2,4.2 0 1,0 -8.4,0" />
+    <!-- Right emerald voice/AI lens -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M70,49m-8,0a8,8 0 1,0 16,0a8,8 0 1,0 -16,0" />
+    <path
+        android:fillColor="#04241B"
+        android:pathData="M70,49m-4.2,0a4.2,4.2 0 1,0 8.4,0a4.2,4.2 0 1,0 -8.4,0" />
+    <!-- Glasses capture camera LED dot & lens glints -->
+    <path
+        android:fillColor="#E0F2FE"
+        android:pathData="M28.5,41a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M36,46.8a1.4,1.4 0 1,0 2.8,0a1.4,1.4 0 1,0 -2.8,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M68,46.8a1.4,1.4 0 1,0 2.8,0a1.4,1.4 0 1,0 -2.8,0" />
+    <!-- Bottom voice arc accent -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42,74c3.6,3.2 7.6,4.8 12,4.8s8.4,-1.6 12,-4.8"
+        android:strokeWidth="2.5"
+        android:strokeLineCap="round"
+        android:strokeColor="#34D399" />
 </vector>

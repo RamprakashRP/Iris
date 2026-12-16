@@ -1,7 +1,10 @@
 package com.ramprakash.iris.ui
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,10 +29,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -58,9 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -114,6 +118,10 @@ fun IrisAppRoot(
               onToggleSettings = { showSettings = !showSettings },
               onToggleMaster = { viewModel.setMasterActive(it) },
           )
+        }
+
+        item {
+          GlassesSceneCard(state = state)
         }
 
         val err = state.bannerError ?: state.glasses.lastError ?: state.audio.error ?: state.bridge.lastError
@@ -229,6 +237,34 @@ fun IrisAppRoot(
 
         item {
           Row(
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            AssistChip(
+                onClick = { viewModel.sendManualPrompt("What am I looking at?", withVision = true) },
+                label = { Text("What do I see?") },
+            )
+            AssistChip(
+                onClick = { viewModel.sendManualPrompt("Read this", withVision = true) },
+                label = { Text("Read Text") },
+            )
+            AssistChip(
+                onClick = { viewModel.sendManualPrompt("What's the temperature?", withVision = false) },
+                label = { Text("Weather") },
+            )
+            AssistChip(
+                onClick = { viewModel.sendManualPrompt("Check battery", withVision = false) },
+                label = { Text("Battery") },
+            )
+            AssistChip(
+                onClick = { manualPrompt = "Note to self: " },
+                label = { Text("Quick Note") },
+            )
+          }
+        }
+
+        item {
+          Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -247,6 +283,27 @@ fun IrisAppRoot(
                 },
             ) {
               Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+            }
+          }
+        }
+
+        if (state.messages.isNotEmpty()) {
+          item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                  "Conversation (${state.messages.size})",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = Color(0xFF9CA3AF),
+              )
+              TextButton(onClick = { viewModel.clearMessages() }) {
+                Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Clear")
+              }
             }
           }
         }
@@ -417,7 +474,7 @@ private fun VoiceActionCard(
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
             onClick = onTalk,
-            enabled = !state.liveActive,
+            enabled = state.masterEnabled && !state.liveActive,
             modifier = Modifier.weight(1f).height(52.dp),
         ) {
           Icon(Icons.Default.Mic, contentDescription = null)
@@ -427,7 +484,7 @@ private fun VoiceActionCard(
 
         Button(
             onClick = onTalkSee,
-            enabled = !state.liveActive,
+            enabled = state.masterEnabled && !state.liveActive,
             modifier = Modifier.weight(1f).height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
         ) {
@@ -450,6 +507,7 @@ private fun VoiceActionCard(
         if (!state.liveActive) {
           OutlinedButton(
               onClick = onStartLiveAudio,
+              enabled = state.masterEnabled,
               modifier = Modifier.weight(1f),
           ) {
             Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -458,6 +516,7 @@ private fun VoiceActionCard(
           }
           OutlinedButton(
               onClick = onStartLiveVideo,
+              enabled = state.masterEnabled,
               modifier = Modifier.weight(1f),
           ) {
             Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -861,7 +920,6 @@ private fun DiagnosticsCard(
     onExport: () -> String,
 ) {
   val context = LocalContext.current
-  val clipboard = LocalClipboardManager.current
   var expanded by remember { mutableStateOf(false) }
 
   Card(
@@ -883,7 +941,9 @@ private fun DiagnosticsCard(
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
             onClick = {
-              clipboard.setText(AnnotatedString(onExport()))
+              val cm = context.getSystemService(ClipboardManager::class.java)
+              cm?.setPrimaryClip(ClipData.newPlainText("Iris Log", onExport()))
+              Toast.makeText(context, "Diagnostics log copied", Toast.LENGTH_SHORT).show()
             },
         ) {
           Text("Copy Log")

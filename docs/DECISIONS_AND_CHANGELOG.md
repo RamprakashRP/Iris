@@ -4,6 +4,31 @@
 
 ---
 
+## Log Entry #31 — Module 6: Interactive UI, Error Dismiss Fix, Custom Iris Icon & 3D Glasses Visualizer (`M6.1`–`M6.5`)
+**Date:** 2026-12-16  
+**Trigger:** User reported error banner Dismiss not clearing errors, Samsung showing 2 installed copies (`user 150` Secure Folder / multi-user ADB install), requested a sleeker app logo, a lively 3D-animated Ray-Ban Meta visualizer (**Mannequin Wearing <-> Flying / Removed <-> In Case**, reversible), interactive quick actions, and moved Project 2 Integration to Module 7.
+
+### Changes Made
+- **M6.1 Button Audit & Error Dismiss Fix (`WearablesManager.kt`, `IrisAudioController.kt`, `IrisBridgeClient.kt`, `IrisRuntime.kt`, `IrisScreen.kt`):**
+  - Added `clearError()` to all three subsystem managers and invoked all of them from `IrisRuntime.clearError()` so Dismiss always clears the active banner regardless of source.
+  - Gated `VoiceActionCard` controls cleanly on `masterEnabled` and replaced deprecated `LocalClipboardManager` with native `ClipboardManager` + Toast feedback on Log Copy.
+- **M6.2 Custom Adaptive Icon (`ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`, `ic_launcher.xml`, `colors.xml`):**
+  - Redesigned Iris's launcher icon with Wayfarer smart-glasses silhouette framing glowing cyan camera & emerald AI aperture lenses, plus `<monochrome>` layer for Samsung One UI icon theming.
+- **M6.3 Single-User Install Hygiene (`build-and-deploy-iris/SKILL.md`):**
+  - Diagnosed `adb install -r` mirroring across Samsung multi-user (`user 150` Secure Folder); updated deploy command to `adb install -r --user 0`.
+- **M6.4 & M6.5 3D Glasses Visualizer & Interactive UI (`GlassesSceneCard.kt`, `IrisScreen.kt`, `IrisViewModel.kt`):**
+  - Built `GlassesSceneCard` using Compose `Canvas` 3D-perspective shading + spring animations interpolating smoothly between **In Charging Case (`0f`)** <-> **Removed / Flying (`1f`)** <-> **Wearing on Mannequin Head (`2f`)** with glowing camera LED, acoustic voice arcs, and `Auto (Live)` / manual preview chips.
+  - Added 1-tap quick-prompt `AssistChip`s (`What do I see?`, `Read Text`, `Weather`, `Battery`, `Quick Note`) and `Clear` chat action.
+- Moved Project 2 Integration from Module 6 to **Module 7** in `docs/IDEAS_AND_ROADMAP.md`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Compose Canvas 3D-Perspective Visualizer** | Native GPU-accelerated Compose `Canvas` (`0f <-> 1f <-> 2f` spring curve) | External `.glb`/SceneView ~15 MB NDK dependency | Zero APK bloat, 60fps spring-interpolated transitions between mannequin/floating/case states, and real-time reactive camera LED & voice wave coupling. |
+| **Root-Cause Error Clear** | Clear `WearablesManager`, `IrisAudioController`, `IrisBridgeClient`, and `bannerError` together | Clearing only `bannerError` in ViewModel | Banner displays `bannerError ?: glasses.lastError ?: audio.error ?: bridge.lastError`; clearing only `bannerError` left hardware/network errors stuck on screen. |
+
+---
+
 ## Log Entry #30 — Battery-Smart Bluetooth Wake & Auto-Sleep Standby (`M5.5` Refinement)
 **Date:** 2026-12-16  
 **Trigger:** User requested that Iris **not** stay running forever in the background when not manually opened: keep searching/running whenever `MainActivity` is open or kept in Recent Tabs, shut off completely when swiped closed and glasses are disconnected, and automatically wake up when Ray-Ban Meta connects over Bluetooth (or Companion Device Manager).
