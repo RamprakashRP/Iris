@@ -4,6 +4,33 @@
 
 ---
 
+## Log Entry #27 — Module 4: Audio Quality, Cloud TTS, Personas & Gemini Live Multimodal Streaming (M4.1 – M4.4)
+**Date:** 2026-12-16  
+**Trigger:** User requested starting **Module 4** to add direct multimodal audio fallback, Gemini Live bidirectional streaming (~1fps video + native duplex voice), pluggable Cloud TTS, and customizable conversational persona/phrasing.
+
+### Changes Made
+- **M4.1 Raw Audio Direct-to-Gemini Fallback (`DirectAudioRecorder.kt`, `IrisAudioController.kt`, `server.mjs`):**
+  - Added an adaptive RMS silence-detecting `16kHz` mono WAV recorder and in-app `High-Accuracy Direct Audio` toggle; sends `audioBase64` (`audio/wav`) inline directly to Gemini alongside optional glasses photos.
+- **M4.2 Gemini Live Bidirectional Audio & Continuous ~1fps Video (`bridge-server/live.mjs`, `LiveDuplexAudioEngine.kt`, `WearablesManager.kt`, `IrisBridgeClient.kt`):**
+  - Added `GeminiLiveSession` proxying `BidiGenerateContent` WebSocket (`gemini-2.5-flash-native-audio-latest`) with `inputAudioTranscription`, `outputAudioTranscription`, instant barge-in `live_interrupted`, and live telemetry logging.
+  - Added `LiveDuplexAudioEngine` streaming `16kHz` PCM mic audio with `AcousticEchoCanceler` + `NoiseSuppressor` upstream and `24kHz` PCM playback downstream with instant `AudioTrack.flush()` on interruption.
+  - Added `WearablesManager.startLiveVideoLoop()` extracting ~1fps `640px` JPEGs from `Stream.videoStream` (I420 -> NV21 -> JPEG, with compressed `capturePhoto()` fallback).
+- **M4.3 Pluggable Cloud TTS (`bridge-server/tts.mjs`, `IrisAudioController.kt`):**
+  - Added `Android TTS`, `Gemini Cloud TTS` (`gemini-3.8-flash-lite-tts` with `gemini-3.1-flash-tts-preview` fallback + automatic 44-byte RIFF WAV header wrapping for raw `audio/l16`), and optional `ElevenLabs` (`eleven_flash_v2_5`).
+  - Added `playEncodedSpeech()` in `IrisAudioController.kt` clearing SCO for A2DP stereo playback via `MediaPlayer` with speed scaling and Android TTS fallback.
+- **M4.4 Conversational Persona, Phrasing & Expressive Voice (`bridge-server/persona.mjs`, `IrisViewModel.kt`, `IrisScreen.kt`):**
+  - Added persisted persona presets (`Natural Warm`, `Concise Direct`, `Witty Companion`, `Calm Coach`), prebuilt Gemini voice selector (`Aoede`, `Kore`, `Puck`, `Fenrir`, `Charon`, `Leda`), custom phrasing instruction field, and speech pace slider synchronized across both turn-based and Live modes.
+- Synchronized `README.md`, `docs/ARCHITECTURE.md`, `bridge-server/.env.example`, and `bridge-server/telemetry.mjs`.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Gemini Live Native Audio Model** | `gemini-2.5-flash-native-audio-latest` via `BidiGenerateContent` | REST turn-by-turn polling | Live API model probe confirmed `setupComplete`, `outputTranscription`, and streaming `24kHz` PCM with native barge-in interruption and zero STT middleman. |
+| **Default Cloud TTS Engine** | `gemini-3.8-flash-lite-tts` (plus optional ElevenLabs) | ElevenLabs-only paid requirement | Probed directly on user's Gemini key (`200 audio/wav`), so expressive Cloud TTS works immediately with zero extra accounts/billing while keeping ElevenLabs pluggable. |
+| **I420 Uncompressed Video + Fallback** | Uncompressed `videoStream` I420->NV21->JPEG (`~1fps`) with `capturePhoto()` fallback | Only `capturePhoto()` loop | `videoStream` captures silent shutter-free frames on active Live sessions while compressed `capturePhoto()` ensures graceful resilience across firmware/power states. |
+
+---
+
 ## Log Entry #26 — Zero-Token Live Weather Resolver (`Open-Meteo` + IP Geo)
 **Date:** 2026-12-15  
 **Trigger:** User asked *"what's the temperature in Waterloo"* and *"what is the temperature"*, and Gemini responded that it lacks live weather/location data; testing Gemini `google_search` grounding returned `HTTP 429 RESOURCE_EXHAUSTED` on the free tier.

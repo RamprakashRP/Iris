@@ -28,6 +28,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class TtsProvider(val id: String, val label: String) {
+  ANDROID("android", "Android TTS"),
+  GEMINI("gemini", "Gemini TTS"),
+  ELEVENLABS("elevenlabs", "ElevenLabs"),
+}
+
+enum class PersonaPreset(val id: String, val label: String) {
+  WARM("warm", "Natural Warm"),
+  CONCISE("concise", "Concise Direct"),
+  WITTY("witty", "Witty Companion"),
+  COACH("coach", "Calm Coach"),
+}
+
 data class ChatMessage(
     val id: Long,
     val fromUser: Boolean,
@@ -47,6 +60,16 @@ data class IrisUiState(
     val autoFollowUpEnabled: Boolean = false,
     val hardwareButtonsEnabled: Boolean = true,
     val nativePcmAudioEnabled: Boolean = false,
+    val directAudioEnabled: Boolean = false,
+    val ttsProvider: TtsProvider = TtsProvider.ANDROID,
+    val cloudVoice: String = "Aoede",
+    val personaPreset: PersonaPreset = PersonaPreset.WARM,
+    val customPersona: String = "",
+    val speechRate: Float = 1.0f,
+    val liveActive: Boolean = false,
+    val liveWithVideo: Boolean = false,
+    val liveStatus: String = "",
+    val livePartialText: String = "",
     val isSending: Boolean = false,
     val glasses: GlassesStatus = GlassesStatus(),
     val audio: AudioUiState = AudioUiState(),
@@ -62,6 +85,7 @@ data class IrisUiState(
 class IrisViewModel(application: Application) : AndroidViewModel(application) {
   companion object {
     private const val PREFS = "iris_prefs"
+    val CLOUD_VOICES = listOf("Aoede", "Kore", "Puck", "Fenrir", "Charon", "Leda")
     private val VISION_PHRASE_PATTERNS =
         listOf(
             "what is this",
@@ -119,6 +143,18 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
               port = prefs.getString("port", "8765") ?: "8765",
               token = prefs.getString("token", "") ?: "",
               wakeWord = prefs.getString("wake_word", "hey iris") ?: "hey iris",
+              directAudioEnabled = prefs.getBoolean("direct_audio", false),
+              ttsProvider =
+                  TtsProvider.entries.firstOrNull {
+                    it.id == prefs.getString("tts_provider", "android")
+                  } ?: TtsProvider.ANDROID,
+              cloudVoice = prefs.getString("cloud_voice", "Aoede") ?: "Aoede",
+              personaPreset =
+                  PersonaPreset.entries.firstOrNull {
+                    it.id == prefs.getString("persona_preset", "warm")
+                  } ?: PersonaPreset.WARM,
+              customPersona = prefs.getString("custom_persona", "") ?: "",
+              speechRate = prefs.getFloat("speech_rate", 1.0f),
           ),
       )
   val uiState: StateFlow<IrisUiState> = _uiState.asStateFlow()
@@ -131,6 +167,7 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
 
   init {
     audio.setWakeWord(_uiState.value.wakeWord)
+    audio.setSpeechStyle(_uiState.value.speechRate)
 
     viewModelScope.launch {
       wearables.status.collect { g ->
@@ -184,7 +221,68 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
             appendMessage(fromUser = false, text = event.text, hadImage = false, metaLabel = event.metaLabel)
             val expectFollowUp =
                 _uiState.value.autoFollowUpEnabled && event.text.trimEnd().endsWith("?")
-            audio.speak(event.text, expectFollowUp = expectFollowUp)
+            if (!event.audioBase64.isNullOrBlank()) {
+              audio.playEncodedSpeech(
+                  audioBase64 = event.audioBase64,
+                  mimeType = event.audioMimeType ?: "audio/wav",
+                  fallbackText = event.text,
+                  expectFollowUp = expectFollowUp,
+              )
+            } else {
+              audio.speak(event.text, expectFollowUp = expectFollowUp)
+            }
+          }
+          is BridgeEvent.LiveStarted -> {
+            _uiState.update { it.copy(liveStatus = "Live active (${event.model})") }
+            audio.startLiveAudio(viewModelScope) { pcmB64 -> bridge.sendLiveAudio(pcmB64) }
+            if (_uiState.value.liveWithVideo) {
+              val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
+              wearables.startLiveVideoLoop(
+                  onFrameJpeg = { jpeg -> bridge.sendLiveVideo(jpeg) },
+                  requestCameraPermission = { requester(Permission.CAMERA) },
+              )
+            }
+          }
+          is BridgeEvent.LiveAudio -> {
+            audio.enqueueLiveSpeakerPcm(event.pcmBase64, event.sampleRate)
+          }
+          is BridgeEvent.LiveInterrupted -> {
+            audio.clearLiveSpeakerQueue()
+          }
+          is BridgeEvent.LiveTranscript -> {
+            if (!event.isFinal) {
+              val prefix = if (event.role == "user") "You" else "Iris"
+              _uiState.update { it.copy(livePartialText = "$prefix: ${event.text}") }
+            } else {
+              _uiState.update { it.copy(livePartialText = "") }
+              val isUser = event.role == "user"
+              appendMessage(
+                  fromUser = isUser,
+                  text = event.text,
+                  hadImage = false,
+                  metaLabel = if (isUser) "live-voice" else "gemini-live",
+              )
+            }
+          }
+          is BridgeEvent.LiveStopped -> {
+            audio.stopLiveAudio()
+            wearables.stopLiveVideoLoop()
+            _uiState.update {
+              it.copy(liveActive = false, liveWithVideo = false, liveStatus = "", livePartialText = "")
+            }
+          }
+          is BridgeEvent.LiveError -> {
+            audio.stopLiveAudio()
+            wearables.stopLiveVideoLoop()
+            _uiState.update {
+              it.copy(
+                  liveActive = false,
+                  liveWithVideo = false,
+                  liveStatus = "",
+                  livePartialText = "",
+                  bannerError = event.message,
+              )
+            }
           }
           is BridgeEvent.ServerError -> {
             _uiState.update { it.copy(isSending = false, bannerError = event.message) }
@@ -299,12 +397,88 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
+  fun toggleDirectAudio() {
+    val next = !_uiState.value.directAudioEnabled
+    prefs.edit().putBoolean("direct_audio", next).apply()
+    _uiState.update { it.copy(directAudioEnabled = next) }
+  }
+
+  fun setTtsProvider(provider: TtsProvider) {
+    prefs.edit().putString("tts_provider", provider.id).apply()
+    _uiState.update { it.copy(ttsProvider = provider) }
+  }
+
+  fun setCloudVoice(voice: String) {
+    prefs.edit().putString("cloud_voice", voice).apply()
+    _uiState.update { it.copy(cloudVoice = voice) }
+  }
+
+  fun setPersonaPreset(preset: PersonaPreset) {
+    prefs.edit().putString("persona_preset", preset.id).apply()
+    _uiState.update { it.copy(personaPreset = preset) }
+  }
+
+  fun setCustomPersona(style: String) {
+    prefs.edit().putString("custom_persona", style).apply()
+    _uiState.update { it.copy(customPersona = style) }
+  }
+
+  fun setSpeechRate(rate: Float) {
+    val clamped = rate.coerceIn(0.75f, 1.4f)
+    prefs.edit().putFloat("speech_rate", clamped).apply()
+    audio.setSpeechStyle(clamped)
+    _uiState.update { it.copy(speechRate = clamped) }
+  }
+
+  fun startLiveSession(withVideo: Boolean) {
+    if (_uiState.value.bridge.state != ConnectionState.CONNECTED) {
+      _uiState.update { it.copy(bannerError = "Connect to bridge server before starting Gemini Live.") }
+      return
+    }
+    audio.stopSpeaking()
+    audio.stopListening()
+    val s = _uiState.value
+    _uiState.update {
+      it.copy(
+          listenMode = ListenMode.PUSH_TO_TALK,
+          liveActive = true,
+          liveWithVideo = withVideo,
+          liveStatus = if (withVideo) "Starting Live + 1fps Video..." else "Starting Live Audio...",
+          livePartialText = "",
+          bannerError = null,
+      )
+    }
+    bridge.sendLiveStart(
+        persona = s.personaPreset.id,
+        customPersona = s.customPersona,
+        voiceName = s.cloudVoice,
+        withVideo = withVideo,
+    )
+  }
+
+  fun stopLiveSession() {
+    bridge.sendLiveStop()
+    audio.stopLiveAudio()
+    wearables.stopLiveVideoLoop()
+    _uiState.update {
+      it.copy(liveActive = false, liveWithVideo = false, liveStatus = "", livePartialText = "")
+    }
+  }
+
   fun startTalk(withVision: Boolean) {
+    if (_uiState.value.liveActive) return
     forceVisionNextUtterance = withVision
-    audio.startListening(continuous = false, useWakeWord = false)
+    if (_uiState.value.directAudioEnabled) {
+      audio.captureRawAudioQuery { wav -> handleRawAudioQuery(wav, wantsVision = withVision) }
+    } else {
+      audio.startListening(continuous = false, useWakeWord = false)
+    }
   }
 
   fun interrupt() {
+    if (_uiState.value.liveActive) {
+      stopLiveSession()
+    }
     audio.stopSpeaking()
     audio.stopListening()
     _uiState.update { it.copy(listenMode = ListenMode.PUSH_TO_TALK) }
@@ -383,15 +557,65 @@ class IrisViewModel(application: Application) : AndroidViewModel(application) {
       }
 
       appendMessage(fromUser = true, text = transcript, hadImage = jpeg != null)
+      val s = _uiState.value
       val sent =
           if (quickCapture) {
             bridge.sendCapture(transcript, jpeg)
           } else {
-            bridge.sendQuery(transcript, jpeg, visionProfile.label)
+            bridge.sendQuery(
+                text = transcript,
+                imageJpeg = jpeg,
+                visionProfile = visionProfile.label,
+                persona = s.personaPreset.id,
+                customPersona = s.customPersona,
+                ttsProvider = s.ttsProvider.id,
+                ttsVoice = s.cloudVoice,
+            )
           }
       if (!sent) {
         _uiState.update {
           it.copy(isSending = false, bannerError = "Failed to send message over WebSocket.")
+        }
+      }
+    }
+  }
+
+  private fun handleRawAudioQuery(wavBytes: ByteArray, wantsVision: Boolean) {
+    forceVisionNextUtterance = false
+    viewModelScope.launch {
+      _uiState.update { it.copy(isSending = true, bannerError = null) }
+      val jpeg =
+          if (wantsVision) {
+            val requester = requestWearablesPermission ?: { PermissionStatus.Denied }
+            wearables.captureSnapshotJpeg(profile = VisionQualityProfile.STANDARD) {
+              requester(Permission.CAMERA)
+            }
+          } else {
+            null
+          }
+      if (_uiState.value.bridge.state != ConnectionState.CONNECTED) {
+        _uiState.update {
+          it.copy(isSending = false, bannerError = "Not connected to server. Check Host/Port.")
+        }
+        return@launch
+      }
+      val kb = wavBytes.size / 1024
+      appendMessage(fromUser = true, text = "[Direct Voice Clip · ${kb} KB]", hadImage = jpeg != null)
+      val s = _uiState.value
+      val sent =
+          bridge.sendQuery(
+              text = "",
+              imageJpeg = jpeg,
+              visionProfile = if (jpeg != null) VisionQualityProfile.STANDARD.label else null,
+              audioWav = wavBytes,
+              persona = s.personaPreset.id,
+              customPersona = s.customPersona,
+              ttsProvider = s.ttsProvider.id,
+              ttsVoice = s.cloudVoice,
+          )
+      if (!sent) {
+        _uiState.update {
+          it.copy(isSending = false, bannerError = "Failed to send direct audio clip.")
         }
       }
     }

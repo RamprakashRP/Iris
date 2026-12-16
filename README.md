@@ -25,14 +25,16 @@ Ray-Ban Meta Gen 2 ──Bluetooth──▶ Samsung S26 Ultra (Iris APK) ──W
 
 ---
 
-## Features (Modules 1 – 3)
+## Features (Modules 1 – 4)
 
 - **100% Windows + Android Native:** No Mac, no Xcode, no iPhone, and no 7-day Apple sideload expiry.
 - **Meta Wearables DAT SDK `1.1.1`:** Uses Maven Central artifacts (`mwdat-core`, `mwdat-camera`, `mwdat-inputs`, `mwdat-mockdevice`) with Developer Mode support.
 - **Hands-Free Hardware Inputs (`M2.1`):** Optional glasses capture button triggers (single-press = Talk, double-press = Talk + See, Back/Button = Interrupt) via `mwdat-inputs`.
-- **On-Demand Glasses Vision + Native PCM Audio (`M2.2`):** Camera stays off until triggered (with 20s idle sleep), plus optional 16kHz PCM `audioStream` capture.
-- **Zero-Token Fast-Path & Adaptive Vision (`M3.1` / `M3.3`):** `stop`, `repeat`, time/date, phone battery, timers, and alarms run locally on the S26 Ultra (`0 tokens`), while glasses photos scale adaptively (`768px@70%` default vs `1280px@85%` for reading/OCR).
-- **Tiered Model Router, Token Budgeting & Caching (`M3.2` / `M3.4` / `M3.5`):** Defaults to `gemini-3.5-flash-lite` (`thinkingLevel: "MINIMAL"`, `140` max output tokens), escalates complex/OCR queries to `gemini-3.5-flash`, compresses rolling chat history into a compact digest, and supports Gemini Context Caching for large profiles.
+- **Gemini Live Bidirectional Audio & ~1fps Continuous Video (`M4.2`):** Real-time duplex voice (`16kHz` PCM up / `24kHz` PCM down with AEC & barge-in interrupt) + ~1fps glasses video stream via `gemini-2.5-flash-native-audio-latest`.
+- **High-Accuracy Direct Audio Fallback (`M4.1`):** Optional toggle streams raw 16kHz mono WAV straight to Gemini multimodal audio input, bypassing Android STT mishearings.
+- **Pluggable Expressive Cloud TTS & Personas (`M4.3` / `M4.4`):** Choose Android TTS, **Gemini Cloud TTS** (`gemini-3.8-flash-lite-tts`), or **ElevenLabs** (`eleven_flash_v2_5`) with selectable voices (`Aoede`, `Kore`, `Puck`, `Fenrir`, `Charon`, `Leda`), personas (`Natural Warm`, `Concise Direct`, `Witty Companion`, `Calm Coach`), speech pace slider, and custom phrasing notes.
+- **Zero-Token Fast-Path & Adaptive Vision (`M3.1` / `M3.3`):** `stop`, `repeat`, time/date, phone battery, timers, alarms, and live **Open-Meteo** weather run in `0` tokens, while glasses photos scale adaptively (`768px@70%` default vs `1280px@85%` for reading/OCR).
+- **Tiered Model Router, Token Budgeting & Caching (`M3.2` / `M3.4` / `M3.5`):** Defaults to `gemini-3.5-flash-lite` (`thinkingLevel: "MINIMAL"`, `140` max output tokens), escalates complex/OCR queries to `gemini-3.5-flash`, compresses rolling chat history into a compact digest, and supports Gemini Context Caching.
 - **Live Telemetry Dashboard (`M3.6`):** Real-time token/cost/latency dashboard at `http://localhost:8765/` and `/api/telemetry`.
 - **Follow-Up Window & Quick Capture (`M2.3` / `M2.5`):** Auto re-opens mic after `?` replies and saves *"Note to self: ..."* / *"Save this"* captures under `bridge-server/captures/`.
 - **Samsung Pocket Mode & OLED UI:** `IrisForegroundService` (`connectedDevice|microphone`) keeps Iris alive in your pocket, with pure `#000000` AMOLED UI and server auto-connect.

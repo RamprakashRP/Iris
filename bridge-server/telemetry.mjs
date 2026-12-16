@@ -12,6 +12,8 @@ const MODEL_RATES_PER_1M = {
   "gemini-3.5-flash-lite": { input: 0.075, output: 0.3, cached: 0.01875 },
   "gemini-3.1-flash-lite": { input: 0.075, output: 0.3, cached: 0.01875 },
   "gemini-3.5-flash": { input: 0.3, output: 1.2, cached: 0.075 },
+  "gemini-2.5-flash-native-audio": { input: 0.5, output: 2.0, cached: 0.125 },
+  "gemini-3.1-flash-live": { input: 0.5, output: 2.0, cached: 0.125 },
   default: { input: 0.1, output: 0.4, cached: 0.025 },
 };
 
@@ -26,6 +28,7 @@ function emptyBucket() {
     fastPathHits: 0,
     liteQueries: 0,
     smartQueries: 0,
+    liveQueries: 0,
     imagesSent: 0,
     promptTokens: 0,
     outputTokens: 0,
@@ -110,6 +113,7 @@ export class TelemetryStore {
     for (const bucket of [this.data.lifetime, this.data.daily[dayKey]]) {
       bucket.queries += 1;
       if (tier === "fast-path") bucket.fastPathHits += 1;
+      else if (tier === "live") bucket.liveQueries = (bucket.liveQueries || 0) + 1;
       else if (tier === "smart") bucket.smartQueries += 1;
       else bucket.liteQueries += 1;
       if (hasImage) bucket.imagesSent += 1;
@@ -177,6 +181,7 @@ export class TelemetryStore {
     .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
     .pill-lite { background: rgba(56,189,248,.14); color: var(--accent); }
     .pill-smart { background: rgba(168,85,247,.16); color: #c084fc; }
+    .pill-live { background: rgba(244,63,94,.16); color: #fb7185; }
     .pill-fast { background: rgba(16,185,129,.16); color: var(--good); }
     table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
     th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
@@ -198,7 +203,7 @@ export class TelemetryStore {
   </div>
   <script>
     const fmtCost = (n) => '$' + Number(n || 0).toFixed(5);
-    const pillClass = (t) => t === 'fast-path' ? 'pill-fast' : (t === 'smart' ? 'pill-smart' : 'pill-lite');
+    const pillClass = (t) => t === 'fast-path' ? 'pill-fast' : (t === 'live' ? 'pill-live' : (t === 'smart' ? 'pill-smart' : 'pill-lite'));
     function render(d) {
       document.getElementById('meta').textContent =
         'Lite: ' + (d.liteModel || '-') +
@@ -211,7 +216,7 @@ export class TelemetryStore {
         ['Today Queries', t.queries + ' (' + t.fastPathHits + ' fast-path)'],
         ['Today Tokens', Number(t.totalTokens || 0).toLocaleString()],
         ['Today Est. Cost', fmtCost(t.estimatedCostUsd)],
-        ['Tier Mix (Today)', t.liteQueries + ' lite / ' + t.smartQueries + ' smart'],
+        ['Tier Mix (Today)', t.liteQueries + ' lite / ' + t.smartQueries + ' smart / ' + (t.liveQueries || 0) + ' live'],
         ['Cached Tokens', Number(t.cachedTokens || 0).toLocaleString()],
         ['Lifetime Cost', fmtCost(l.estimatedCostUsd) + ' (' + l.queries + ' reqs)']
       ];

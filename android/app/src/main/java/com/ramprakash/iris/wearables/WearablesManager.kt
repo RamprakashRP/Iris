@@ -4,7 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import com.meta.wearable.dat.camera.Camera
@@ -15,6 +18,7 @@ import com.meta.wearable.dat.camera.types.AudioSampleRate
 import com.meta.wearable.dat.camera.types.PhotoData
 import com.meta.wearable.dat.camera.types.StreamConfiguration
 import com.meta.wearable.dat.camera.types.StreamState
+import com.meta.wearable.dat.camera.types.VideoFrame
 import com.meta.wearable.dat.camera.types.VideoQuality
 import com.meta.wearable.dat.core.Wearables
 import com.meta.wearable.dat.core.selectors.AutoDeviceSelector
@@ -45,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -84,6 +89,7 @@ data class GlassesStatus(
     val inputsActive: Boolean = false,
     val inputsStatus: String = "Off",
     val nativeAudioActive: Boolean = false,
+    val liveVideoActive: Boolean = false,
     val pcmRmsLevel: Float = 0f,
     val isFirmwareUpdateRequired: Boolean = false,
     val mockEnabled: Boolean = false,
@@ -136,6 +142,7 @@ class WearablesManager(
   private var inputsCollectorsJob: Job? = null
   private var shortPressDebounceJob: Job? = null
   private var audioJob: Job? = null
+  private var liveVideoJob: Job? = null
   private var idleShutdownJob: Job? = null
   private var mockGlasses: MockGlasses? = null
 
@@ -379,7 +386,101 @@ class WearablesManager(
     return true
   }
 
-  private suspend fun ensureStreaming(includeAudio: Boolean = nativePcmAudioEnabled): Stream? {
+  /**
+   * Starts a continuous ~1fps JPEG stream from the glasses for Gemini Live Video Mode (M4.2).
+   * Tries uncompressed `videoStream` frames first for shutter-free capture, falling back to a
+   * compressed 1.1s `capturePhoto()` loop if uncompressed streaming isn't delivering frames.
+   */
+  fun startLiveVideoLoop(
+      onFrameJpeg: (ByteArray) -> Unit,
+      requestCameraPermission: suspend () -> PermissionStatus,
+  ) {
+    stopLiveVideoLoop()
+    liveVideoJob =
+        scope.launch {
+          if (!ensureInitialized()) return@launch
+          if ((!_status.value.isRegistered && !_status.value.mockEnabled) || !_status.value.hasActiveDevice) {
+            _status.update { it.copy(lastError = "Connect & wear glasses before starting Live Video.") }
+            return@launch
+          }
+          if (!ensureWearablePermission(Permission.CAMERA) { requestCameraPermission() }) {
+            return@launch
+          }
+
+          val initialStream =
+              cameraMutex.withLock {
+                ensureStreaming(includeAudio = false, compressVideo = false)
+              } ?: return@launch
+
+          idleShutdownJob?.cancel()
+          _status.update { it.copy(liveVideoActive = true, lastError = null) }
+
+          var lastSentAt = 0L
+          var receivedRawFrame = false
+
+          val videoCollector =
+              launch(Dispatchers.Default) {
+                initialStream.videoStream.collect { frame ->
+                  if (frame.isCodecConfig || frame.isCompressed) return@collect
+                  receivedRawFrame = true
+                  val now = System.currentTimeMillis()
+                  if (now - lastSentAt < 1_000L) return@collect
+                  lastSentAt = now
+                  val jpeg = videoFrameI420ToJpeg(frame, quality = 68, maxDim = 640)
+                  if (jpeg != null) {
+                    val preview = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                    if (preview != null) {
+                      _status.update { it.copy(lastCapturedPhoto = preview) }
+                    }
+                    onFrameJpeg(jpeg)
+                  }
+                }
+              }
+
+          // Give uncompressed stream 2.8s to emit a frame; otherwise switch cleanly to compressed capture loop
+          delay(2_800L)
+          if (!receivedRawFrame && isActive) {
+            videoCollector.cancel()
+            val fallbackStream =
+                cameraMutex.withLock {
+                  stopCameraOnly()
+                  ensureStreaming(includeAudio = false, compressVideo = true)
+                }
+            while (isActive && fallbackStream != null) {
+              fallbackStream.capturePhoto().onSuccess { photo ->
+                val bmp = withContext(Dispatchers.Default) { decodePhoto(photo) }
+                if (bmp != null) {
+                  val scaled = withContext(Dispatchers.Default) { scaleDown(bmp, 640) }
+                  val jpeg = withContext(Dispatchers.Default) { compressJpeg(scaled, 68) }
+                  _status.update { it.copy(lastCapturedPhoto = scaled) }
+                  onFrameJpeg(jpeg)
+                }
+              }
+              delay(1_100L)
+            }
+          } else {
+            videoCollector.join()
+          }
+        }
+  }
+
+  fun stopLiveVideoLoop() {
+    liveVideoJob?.cancel()
+    liveVideoJob = null
+    _status.update { it.copy(liveVideoActive = false) }
+    scope.launch {
+      cameraMutex.withLock {
+        if (!nativePcmAudioEnabled) {
+          stopCameraOnly()
+        }
+      }
+    }
+  }
+
+  private suspend fun ensureStreaming(
+      includeAudio: Boolean = nativePcmAudioEnabled,
+      compressVideo: Boolean = true,
+  ): Stream? {
     val activeSession = ensureSessionStarted() ?: return null
 
     val currentStream = stream
@@ -395,14 +496,13 @@ class WearablesManager(
               audioCodec = AudioCodec.PCM(AudioSampleRate.RATE_16000, 1),
               videoQuality = VideoQuality.LOW,
               frameRate = 7,
-              compressVideo = true,
+              compressVideo = compressVideo,
           )
         } else {
           StreamConfiguration(
-              videoQuality = VideoQuality.MEDIUM,
-              frameRate = 15,
-              // Compressed stream stays alive even if phone screen turns off.
-              compressVideo = true,
+              videoQuality = if (compressVideo) VideoQuality.MEDIUM else VideoQuality.LOW,
+              frameRate = if (compressVideo) 15 else 7,
+              compressVideo = compressVideo,
           )
         }
 
@@ -635,12 +735,15 @@ class WearablesManager(
       it.copy(
           streamState = StreamState.STOPPED,
           nativeAudioActive = false,
+          liveVideoActive = false,
           pcmRmsLevel = 0f,
       )
     }
   }
 
   fun stopCameraAndSession() {
+    liveVideoJob?.cancel()
+    liveVideoJob = null
     idleShutdownJob?.cancel()
     idleShutdownJob = null
     nativePcmAudioEnabled = false
@@ -712,5 +815,36 @@ class WearablesManager(
     val out = ByteArrayOutputStream()
     bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
     return out.toByteArray()
+  }
+
+  private fun videoFrameI420ToJpeg(frame: VideoFrame, quality: Int, maxDim: Int): ByteArray? {
+    val w = frame.width
+    val h = frame.height
+    if (w <= 0 || h <= 0) return null
+    val ySize = w * h
+    val uvSize = (w / 2) * (h / 2)
+    val dup = frame.buffer.duplicate().apply { rewind() }
+    if (dup.remaining() < ySize + uvSize * 2) return null
+
+    val i420 = ByteArray(ySize + uvSize * 2)
+    dup.get(i420)
+    val nv21 = ByteArray(i420.size)
+    System.arraycopy(i420, 0, nv21, 0, ySize)
+    var outIdx = ySize
+    for (i in 0 until uvSize) {
+      nv21[outIdx++] = i420[ySize + uvSize + i] // V
+      nv21[outIdx++] = i420[ySize + i] // U
+    }
+
+    val rawOut = ByteArrayOutputStream()
+    YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), quality, rawOut)
+    val jpegBytes = rawOut.toByteArray()
+    if (maxOf(w, h) <= maxDim) return jpegBytes
+    val decoded = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return jpegBytes
+    val scaled = scaleDown(decoded, maxDim)
+    val out = compressJpeg(scaled, quality)
+    if (scaled !== decoded) scaled.recycle()
+    decoded.recycle()
+    return out
   }
 }

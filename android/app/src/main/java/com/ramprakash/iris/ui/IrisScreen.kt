@@ -25,8 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -39,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -127,13 +130,28 @@ fun IrisAppRoot(
               onTalk = { viewModel.startTalk(withVision = false) },
               onTalkSee = { viewModel.startTalk(withVision = true) },
               onInterrupt = { viewModel.interrupt() },
+              onStartLiveAudio = { viewModel.startLiveSession(withVideo = false) },
+              onStartLiveVideo = { viewModel.startLiveSession(withVideo = true) },
+              onStopLive = { viewModel.stopLiveSession() },
               onSelectMode = { viewModel.setListenMode(it) },
+              onToggleDirectAudio = { viewModel.toggleDirectAudio() },
               onTogglePocket = { viewModel.togglePocketService() },
               onToggleFollowUp = { viewModel.toggleAutoFollowUp() },
           )
         }
 
         if (showSettings) {
+          item {
+            PersonaAndAudioCard(
+                state = state,
+                onSelectTtsProvider = { viewModel.setTtsProvider(it) },
+                onSelectCloudVoice = { viewModel.setCloudVoice(it) },
+                onSelectPersona = { viewModel.setPersonaPreset(it) },
+                onCustomPersonaChange = { viewModel.setCustomPersona(it) },
+                onSpeechRateChange = { viewModel.setSpeechRate(it) },
+            )
+          }
+
           item {
             GlassesCard(
                 state = state,
@@ -287,7 +305,11 @@ private fun VoiceActionCard(
     onTalk: () -> Unit,
     onTalkSee: () -> Unit,
     onInterrupt: () -> Unit,
+    onStartLiveAudio: () -> Unit,
+    onStartLiveVideo: () -> Unit,
+    onStopLive: () -> Unit,
     onSelectMode: (ListenMode) -> Unit,
+    onToggleDirectAudio: () -> Unit,
     onTogglePocket: () -> Unit,
     onToggleFollowUp: () -> Unit,
 ) {
@@ -297,7 +319,30 @@ private fun VoiceActionCard(
       shape = RoundedCornerShape(16.dp),
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      if (state.audio.partialTranscript.isNotBlank()) {
+      if (state.liveActive) {
+        val level = state.audio.micLevel
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+              state.liveStatus.ifBlank { "Gemini Live active" },
+              style = MaterialTheme.typography.bodyMedium,
+              color = Color(0xFFFB7185),
+              fontWeight = FontWeight.SemiBold,
+          )
+          if (state.livePartialText.isNotBlank()) {
+            Text(
+                state.livePartialText,
+                style = MaterialTheme.typography.bodySmall,
+                color = IrisDarkColors.primary,
+            )
+          }
+          LinearProgressIndicator(
+              progress = { level },
+              modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+              color = Color(0xFFFB7185),
+              trackColor = Color(0xFF131A24),
+          )
+        }
+      } else if (state.audio.partialTranscript.isNotBlank()) {
         val text = state.audio.partialTranscript
         val isHint = text.startsWith("Say \"")
         Text(
@@ -333,15 +378,17 @@ private fun VoiceActionCard(
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
             onClick = onTalk,
+            enabled = !state.liveActive,
             modifier = Modifier.weight(1f).height(52.dp),
         ) {
           Icon(Icons.Default.Mic, contentDescription = null)
           Spacer(Modifier.width(6.dp))
-          Text(if (state.audio.isListening) "Listening..." else "Talk")
+          Text(if (state.audio.isListening && !state.liveActive) "Listening..." else "Talk")
         }
 
         Button(
             onClick = onTalkSee,
+            enabled = !state.liveActive,
             modifier = Modifier.weight(1f).height(52.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
         ) {
@@ -350,12 +397,43 @@ private fun VoiceActionCard(
           Text("Talk + See")
         }
 
-        if (state.audio.isSpeaking || state.audio.isListening || state.audio.isVadArmed) {
+        if (state.audio.isSpeaking || state.audio.isListening || state.audio.isVadArmed || state.liveActive) {
           OutlinedButton(
               onClick = onInterrupt,
               modifier = Modifier.height(52.dp),
           ) {
             Icon(Icons.Default.Stop, contentDescription = "Stop")
+          }
+        }
+      }
+
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.liveActive) {
+          OutlinedButton(
+              onClick = onStartLiveAudio,
+              modifier = Modifier.weight(1f),
+          ) {
+            Icon(Icons.Default.GraphicEq, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Live Audio")
+          }
+          OutlinedButton(
+              onClick = onStartLiveVideo,
+              modifier = Modifier.weight(1f),
+          ) {
+            Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Live + Video")
+          }
+        } else {
+          Button(
+              onClick = onStopLive,
+              modifier = Modifier.fillMaxWidth(),
+              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
+          ) {
+            Icon(Icons.Default.Stop, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Stop Gemini Live")
           }
         }
       }
@@ -368,9 +446,26 @@ private fun VoiceActionCard(
           FilterChip(
               selected = state.listenMode == mode,
               onClick = { onSelectMode(mode) },
+              enabled = !state.liveActive,
               label = { Text(mode.label) },
           )
         }
+      }
+
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text("High-Accuracy Direct Audio (M4.1)", style = MaterialTheme.typography.bodyMedium)
+          Text(
+              "Send raw WAV mic audio to Gemini instead of Android STT",
+              style = MaterialTheme.typography.bodySmall,
+              color = Color(0xFF9CA3AF),
+          )
+        }
+        Switch(checked = state.directAudioEnabled, onCheckedChange = { onToggleDirectAudio() })
       }
 
       Row(
@@ -403,6 +498,93 @@ private fun VoiceActionCard(
           )
         }
         Switch(checked = state.pocketServiceEnabled, onCheckedChange = { onTogglePocket() })
+      }
+    }
+  }
+}
+
+@Composable
+private fun PersonaAndAudioCard(
+    state: IrisUiState,
+    onSelectTtsProvider: (TtsProvider) -> Unit,
+    onSelectCloudVoice: (String) -> Unit,
+    onSelectPersona: (PersonaPreset) -> Unit,
+    onCustomPersonaChange: (String) -> Unit,
+    onSpeechRateChange: (Float) -> Unit,
+) {
+  var customStyle by remember(state.customPersona) { mutableStateOf(state.customPersona) }
+  Card(
+      colors = CardDefaults.cardColors(containerColor = IrisDarkColors.surface),
+      border = IrisCardBorder,
+      shape = RoundedCornerShape(16.dp),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Text("Voice, Cloud TTS & Persona (M4.3 / M4.4)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+
+      Text("TTS Engine", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9CA3AF))
+      Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        TtsProvider.entries.forEach { p ->
+          FilterChip(
+              selected = state.ttsProvider == p,
+              onClick = { onSelectTtsProvider(p) },
+              label = { Text(p.label) },
+          )
+        }
+      }
+
+      Text("Cloud / Live Voice", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9CA3AF))
+      Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        IrisViewModel.CLOUD_VOICES.forEach { v ->
+          FilterChip(
+              selected = state.cloudVoice == v,
+              onClick = { onSelectCloudVoice(v) },
+              label = { Text(v) },
+          )
+        }
+      }
+
+      Text("Conversational Persona", style = MaterialTheme.typography.labelMedium, color = Color(0xFF9CA3AF))
+      Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        PersonaPreset.entries.forEach { preset ->
+          FilterChip(
+              selected = state.personaPreset == preset,
+              onClick = { onSelectPersona(preset) },
+              label = { Text(preset.label) },
+          )
+        }
+      }
+
+      OutlinedTextField(
+          value = customStyle,
+          onValueChange = {
+            customStyle = it
+            onCustomPersonaChange(it)
+          },
+          label = { Text("Custom phrasing instruction (optional)") },
+          modifier = Modifier.fillMaxWidth(),
+          singleLine = true,
+      )
+
+      Column {
+        Text(
+            "Speech Pace: ${"%.2f".format(state.speechRate)}x",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color(0xFF9CA3AF),
+        )
+        Slider(
+            value = state.speechRate,
+            onValueChange = onSpeechRateChange,
+            valueRange = 0.75f..1.4f,
+        )
       }
     }
   }

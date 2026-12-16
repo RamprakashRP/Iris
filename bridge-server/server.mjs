@@ -11,7 +11,10 @@ import {
   tryBridgeFastPath,
   tryLiveWeatherFastPath,
 } from "./optimizer.mjs";
+import { GeminiLiveSession } from "./live.mjs";
+import { buildPersonaSystemPrompt } from "./persona.mjs";
 import { TelemetryStore } from "./telemetry.mjs";
+import { synthesizeSpeech } from "./tts.mjs";
 
 loadDotEnv(path.resolve(".env"));
 
@@ -20,6 +23,10 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || "";
 const GEMINI_LITE_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const GEMINI_SMART_MODEL = process.env.GEMINI_SMART_MODEL || "gemini-3.5-flash";
 const GEMINI_FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.1-flash-lite";
+const GEMINI_LIVE_MODEL = process.env.GEMINI_LIVE_MODEL || "gemini-2.5-flash-native-audio-latest";
+const GEMINI_TTS_MODEL = process.env.GEMINI_TTS_MODEL || "gemini-3.8-flash-lite-tts";
+const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY || "";
+const ELEVENLABS_VOICE_ID = process.env.ELEVENLABS_VOICE_ID || "";
 const MAX_OUT_LITE = Number(process.env.IRIS_MAX_OUTPUT_TOKENS_LITE || 140);
 const MAX_OUT_SMART = Number(process.env.IRIS_MAX_OUTPUT_TOKENS_SMART || 360);
 const PROFILE_PATH = path.resolve(process.env.IRIS_PROFILE_PATH || "profile.txt");
@@ -89,13 +96,69 @@ wss.on("connection", (ws, req) => {
   }
 
   console.log(`[Iris Bridge] Phone connected from ${req.socket.remoteAddress}`);
+  let liveSession = null;
+
+  const sendJson = (payload) => {
+    if (ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  };
 
   ws.on("message", async (raw) => {
     let msg;
     try {
       msg = JSON.parse(raw.toString("utf8"));
     } catch {
-      ws.send(JSON.stringify({ type: "error", message: "Invalid JSON payload." }));
+      sendJson({ type: "error", message: "Invalid JSON payload." });
+      return;
+    }
+
+    if (msg.type === "live_start") {
+      liveSession?.close();
+      liveSession = new GeminiLiveSession({
+        apiKey: GEMINI_API_KEY,
+        model: GEMINI_LIVE_MODEL,
+        baseSystemPrompt: SYSTEM_PROMPT,
+        personaId: msg.persona || "warm",
+        customPersona: msg.customPersona || "",
+        voiceName: msg.voiceName || "Aoede",
+        onClientMessage: (event) => sendJson(event),
+        onUsage: ({ text, model, usage, latencyMs }) => {
+          telemetry.recordEvent({
+            text,
+            tier: "live",
+            model,
+            hasImage: Boolean(msg.withVideo),
+            visionProfile: msg.withVideo ? "live-1fps" : null,
+            usage,
+            latencyMs,
+            reason: "gemini-live",
+          });
+        },
+      });
+      liveSession.start();
+      return;
+    }
+
+    if (msg.type === "live_audio" && msg.pcmBase64) {
+      liveSession?.sendAudioPcm(msg.pcmBase64);
+      return;
+    }
+
+    if (msg.type === "live_video" && msg.imageBase64) {
+      liveSession?.sendVideoJpeg(msg.imageBase64, msg.mimeType || "image/jpeg");
+      return;
+    }
+
+    if (msg.type === "live_text" && msg.text) {
+      liveSession?.sendText(msg.text);
+      return;
+    }
+
+    if (msg.type === "live_stop") {
+      liveSession?.close();
+      liveSession = null;
+      sendJson({ type: "live_stopped", reason: "Stopped by client" });
       return;
     }
 
@@ -127,16 +190,27 @@ wss.on("connection", (ws, req) => {
       return;
     }
 
-    if (msg.type !== "query" || !msg.text) return;
+    if (msg.type !== "query" || (!msg.text && !msg.audioBase64)) return;
 
     const hasImage = Boolean(msg.imageBase64);
+    const hasAudio = Boolean(msg.audioBase64);
     const visionProfile = hasImage ? msg.visionProfile || "768px@70%" : null;
-    console.log(`[Query] ${hasImage ? `[+Photo ${visionProfile}] ` : ""}${msg.text}`);
+    const personaId = msg.persona || "warm";
+    const customPersona = msg.customPersona || "";
+    const ttsProvider = msg.ttsProvider || "android";
+    const ttsVoice = msg.ttsVoice || "Aoede";
+    const promptText = msg.text || "";
 
-    const fastHit = tryBridgeFastPath(msg.text, hasImage, telemetry, lastReplyText);
+    console.log(
+      `[Query] ${hasImage ? `[+Photo ${visionProfile}] ` : ""}${
+        hasAudio ? `[+Audio ${(msg.audioBase64.length * 0.75 / 1024).toFixed(0)}KB] ` : ""
+      }${promptText || "(direct voice clip)"}`,
+    );
+
+    const fastHit = hasAudio ? null : tryBridgeFastPath(promptText, hasImage, telemetry, lastReplyText);
     if (fastHit) {
       telemetry.recordEvent({
-        text: msg.text,
+        text: promptText,
         tier: "fast-path",
         model: "local-bridge",
         hasImage: false,
@@ -145,21 +219,30 @@ wss.on("connection", (ws, req) => {
       });
       lastReplyText = fastHit.text;
       console.log(`[FastPath] ${fastHit.text}`);
-      ws.send(
-        JSON.stringify({
-          type: "reply",
-          id: msg.id,
-          text: fastHit.text,
-          meta: { tier: "fast-path", model: "local-bridge", totalTokens: 0, latencyMs: 1 },
-        }),
-      );
+      const speech = await synthesizeSpeech({
+        text: fastHit.text,
+        provider: ttsProvider,
+        voiceName: ttsVoice,
+        personaId,
+        geminiApiKey: GEMINI_API_KEY,
+        geminiTtsModels: [GEMINI_TTS_MODEL, "gemini-3.1-flash-tts-preview"],
+        elevenLabsApiKey: ELEVENLABS_API_KEY,
+        elevenLabsVoiceId: ELEVENLABS_VOICE_ID,
+      });
+      sendJson({
+        type: "reply",
+        id: msg.id,
+        text: fastHit.text,
+        ...(speech || {}),
+        meta: { tier: "fast-path", model: "local-bridge", totalTokens: 0, latencyMs: 1 },
+      });
       return;
     }
 
-    const weatherHit = await tryLiveWeatherFastPath(msg.text, hasImage);
+    const weatherHit = hasAudio ? null : await tryLiveWeatherFastPath(promptText, hasImage);
     if (weatherHit) {
       telemetry.recordEvent({
-        text: msg.text,
+        text: promptText,
         tier: "fast-path",
         model: "open-meteo",
         hasImage: false,
@@ -168,62 +251,84 @@ wss.on("connection", (ws, req) => {
       });
       lastReplyText = weatherHit.text;
       console.log(`[Weather] (${weatherHit.latencyMs}ms) ${weatherHit.text}`);
-      ws.send(
-        JSON.stringify({
-          type: "reply",
-          id: msg.id,
-          text: weatherHit.text,
-          meta: {
-            tier: "fast-path",
-            model: "open-meteo",
-            totalTokens: 0,
-            latencyMs: weatherHit.latencyMs,
-          },
-        }),
-      );
+      const speech = await synthesizeSpeech({
+        text: weatherHit.text,
+        provider: ttsProvider,
+        voiceName: ttsVoice,
+        personaId,
+        geminiApiKey: GEMINI_API_KEY,
+        geminiTtsModels: [GEMINI_TTS_MODEL, "gemini-3.1-flash-tts-preview"],
+        elevenLabsApiKey: ELEVENLABS_API_KEY,
+        elevenLabsVoiceId: ELEVENLABS_VOICE_ID,
+      });
+      sendJson({
+        type: "reply",
+        id: msg.id,
+        text: weatherHit.text,
+        ...(speech || {}),
+        meta: {
+          tier: "fast-path",
+          model: "open-meteo",
+          totalTokens: 0,
+          latencyMs: weatherHit.latencyMs,
+        },
+      });
       return;
     }
 
-    if (/^(clear history|reset chat|forget conversation)$/i.test(String(msg.text).trim())) {
+    if (!hasAudio && /^(clear history|reset chat|forget conversation)$/i.test(promptText.trim())) {
       contextManager.clear();
       const clearedMsg = "Cleared our conversation memory.";
       lastReplyText = clearedMsg;
-      ws.send(
-        JSON.stringify({
-          type: "reply",
-          id: msg.id,
-          text: clearedMsg,
-          meta: { tier: "fast-path", model: "local-bridge", totalTokens: 0, latencyMs: 1 },
-        }),
-      );
+      sendJson({
+        type: "reply",
+        id: msg.id,
+        text: clearedMsg,
+        meta: { tier: "fast-path", model: "local-bridge", totalTokens: 0, latencyMs: 1 },
+      });
       return;
     }
 
     try {
-      const result = await askGemini(
-        msg.text,
-        msg.imageBase64,
-        msg.mimeType || "image/jpeg",
+      const result = await askGemini({
+        text: promptText,
+        imageBase64: msg.imageBase64,
+        mimeType: msg.mimeType || "image/jpeg",
+        audioBase64: msg.audioBase64,
+        audioMimeType: msg.audioMimeType || "audio/wav",
         visionProfile,
-      );
+        personaId,
+        customPersona,
+      });
       lastReplyText = result.text;
       console.log(`[Reply] ${result.text}`);
-      ws.send(
-        JSON.stringify({
-          type: "reply",
-          id: msg.id,
-          text: result.text,
-          meta: result.meta,
-        }),
-      );
+      const speech = await synthesizeSpeech({
+        text: result.text,
+        provider: ttsProvider,
+        voiceName: ttsVoice,
+        personaId,
+        geminiApiKey: GEMINI_API_KEY,
+        geminiTtsModels: [GEMINI_TTS_MODEL, "gemini-3.1-flash-tts-preview"],
+        elevenLabsApiKey: ELEVENLABS_API_KEY,
+        elevenLabsVoiceId: ELEVENLABS_VOICE_ID,
+      });
+      sendJson({
+        type: "reply",
+        id: msg.id,
+        text: result.text,
+        ...(speech || {}),
+        meta: result.meta,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[Error] ${message}`);
-      ws.send(JSON.stringify({ type: "error", id: msg.id, message }));
+      sendJson({ type: "error", id: msg.id, message });
     }
   });
 
   ws.on("close", () => {
+    liveSession?.close();
+    liveSession = null;
     console.log("[Iris Bridge] Phone disconnected");
   });
 });
@@ -270,12 +375,12 @@ async function saveQuickCapture(msg) {
   let caption = rawText;
   if (!caption && msg.imageBase64) {
     try {
-      const labeled = await askGemini(
-        "Give a 1-sentence label describing what is shown in this saved photo.",
-        msg.imageBase64,
-        msg.mimeType || "image/jpeg",
-        "768px@70%",
-      );
+      const labeled = await askGemini({
+        text: "Give a 1-sentence label describing what is shown in this saved photo.",
+        imageBase64: msg.imageBase64,
+        mimeType: msg.mimeType || "image/jpeg",
+        visionProfile: "768px@70%",
+      });
       caption = labeled.text;
     } catch {
       caption = "Saved photo capture";
@@ -292,7 +397,16 @@ async function saveQuickCapture(msg) {
   return imageFileName ? `Saved photo note to ${dateStr}.` : `Saved note: ${caption}`;
 }
 
-async function askGemini(text, imageBase64, mimeType, visionProfile = null) {
+async function askGemini({
+  text = "",
+  imageBase64 = null,
+  mimeType = "image/jpeg",
+  audioBase64 = null,
+  audioMimeType = "audio/wav",
+  visionProfile = null,
+  personaId = "warm",
+  customPersona = "",
+}) {
   if (!GEMINI_API_KEY || GEMINI_API_KEY === "your_gemini_api_key_here") {
     return {
       text: "Bridge connected, but GEMINI_API_KEY is not set in bridge-server dot env yet.",
@@ -301,8 +415,10 @@ async function askGemini(text, imageBase64, mimeType, visionProfile = null) {
   }
 
   const hasImage = Boolean(imageBase64);
+  const hasAudio = Boolean(audioBase64);
+  const queryHint = text || "Listen to the user's voice message and respond directly to their request.";
   const plan = routeQuery({
-    text,
+    text: queryHint,
     hasImage,
     visionProfile,
     liteModel: GEMINI_LITE_MODEL,
@@ -312,7 +428,15 @@ async function askGemini(text, imageBase64, mimeType, visionProfile = null) {
     maxOutSmart: MAX_OUT_SMART,
   });
 
-  const userParts = [{ text }];
+  const userParts = [{ text: hasAudio && !text ? "Respond naturally to the attached spoken audio clip." : queryHint }];
+  if (audioBase64) {
+    userParts.push({
+      inline_data: {
+        mime_type: audioMimeType,
+        data: audioBase64,
+      },
+    });
+  }
   if (imageBase64) {
     userParts.push({
       inline_data: {
@@ -329,6 +453,13 @@ async function askGemini(text, imageBase64, mimeType, visionProfile = null) {
   let latencyMs = 0;
   let lastError = null;
 
+  const personaSystemText = buildPersonaSystemPrompt(
+    cacheManager.getStaticSystemText(),
+    personaId,
+    customPersona,
+    false,
+  );
+
   for (const model of plan.modelsToTry) {
     const t0 = Date.now();
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -340,12 +471,13 @@ async function askGemini(text, imageBase64, mimeType, visionProfile = null) {
       generationConfig.thinkingConfig = { thinkingLevel: "MINIMAL" };
     }
 
-    const cachedContent = await cacheManager.getOrCreateCacheName(model);
+    const useCache = personaId === "warm" && !customPersona;
+    const cachedContent = useCache ? await cacheManager.getOrCreateCacheName(model) : null;
     const payload = { contents, generationConfig };
     if (cachedContent) {
       payload.cachedContent = cachedContent;
     } else {
-      payload.system_instruction = { parts: [{ text: cacheManager.getStaticSystemText() }] };
+      payload.system_instruction = { parts: [{ text: personaSystemText }] };
     }
 
     const res = await fetch(endpoint, {
@@ -396,18 +528,19 @@ async function askGemini(text, imageBase64, mimeType, visionProfile = null) {
       .trim() || "I didn't catch a response.";
 
   const usage = data?.usageMetadata || {};
+  const logLabel = text || "[Direct audio query]";
   const recorded = telemetry.recordEvent({
-    text,
+    text: logLabel,
     tier: plan.tier,
     model: usedModel,
     hasImage,
     visionProfile,
     usage,
     latencyMs,
-    reason: plan.reason,
+    reason: hasAudio ? "direct-audio" : plan.reason,
   });
 
-  contextManager.addTurn(text, replyText);
+  contextManager.addTurn(logLabel, replyText);
 
   return {
     text: replyText,

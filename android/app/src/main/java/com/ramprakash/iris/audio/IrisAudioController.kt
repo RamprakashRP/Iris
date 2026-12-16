@@ -5,6 +5,8 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.media.ToneGenerator
 import android.os.Build
 import android.os.Bundle
@@ -15,9 +17,12 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Base64
 import android.util.Log
+import java.io.File
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +39,7 @@ data class AudioUiState(
     val isVadArmed: Boolean = false,
     val isFollowUpWindow: Boolean = false,
     val isSpeaking: Boolean = false,
+    val isLiveStreaming: Boolean = false,
     val bluetoothScoConnected: Boolean = false,
     val micLevel: Float = 0f,
     val partialTranscript: String = "",
@@ -73,6 +79,12 @@ class IrisAudioController(
 
   private var speechRecognizer: SpeechRecognizer? = null
   private var tts: TextToSpeech? = null
+  private var mediaPlayer: MediaPlayer? = null
+  private var directRecorder: DirectAudioRecorder? = null
+  private var directRecordThread: Thread? = null
+  private val liveEngine = LiveDuplexAudioEngine()
+  private var speechRate = 1.0f
+  private var speechPitch = 1.0f
   private var continuousLoop = false
   private var useWakeWordFilter = false
   private var suppressWakeFilterOnce = false
@@ -149,6 +161,13 @@ class IrisAudioController(
     wakeWord = word.trim().lowercase(Locale.US).ifEmpty { "hey iris" }
   }
 
+  fun setSpeechStyle(rate: Float, pitch: Float = 1.0f) {
+    speechRate = rate.coerceIn(0.7f, 1.5f)
+    speechPitch = pitch.coerceIn(0.8f, 1.25f)
+    tts?.setSpeechRate(speechRate)
+    tts?.setPitch(speechPitch)
+  }
+
   fun setExternalPcmSourceActive(@Suppress("UNUSED_PARAMETER") active: Boolean) {
     // Reserved for M2.2 telemetry display; direct SpeechRecognizer handles STT capture cleanly.
   }
@@ -211,13 +230,16 @@ class IrisAudioController(
     pendingFollowUp = false
     suppressWakeFilterOnce = false
     lastPartialTranscript = ""
+    directRecorder?.cancel()
+    directRecordThread?.interrupt()
+    directRecordThread = null
     mainHandler.post {
       runCatching {
         speechRecognizer?.cancel()
         speechRecognizer?.destroy()
       }
       speechRecognizer = null
-      if (!_state.value.isSpeaking) {
+      if (!_state.value.isSpeaking && !_state.value.isLiveStreaming) {
         clearAudioRoute()
       }
       _state.update {
@@ -230,6 +252,201 @@ class IrisAudioController(
         )
       }
     }
+  }
+
+  /**
+   * Captures a direct 16kHz WAV clip bypassing Android SpeechRecognizer (Module 4 M4.1).
+   */
+  fun captureRawAudioQuery(onCapturedWav: (ByteArray) -> Unit) {
+    val epoch = ++listenEpoch
+    userCancelled = false
+    continuousLoop = false
+    pendingFollowUp = false
+    suppressWakeFilterOnce = false
+
+    mainHandler.post {
+      if (epoch != listenEpoch || userCancelled) return@post
+      stopSpeakingInternal()
+      directRecorder?.cancel()
+      runCatching {
+        speechRecognizer?.cancel()
+        speechRecognizer?.destroy()
+      }
+      speechRecognizer = null
+
+      val hadSco = _state.value.bluetoothScoConnected
+      val scoNow = routeGlassesScoIfAvailable()
+      val settleMs = if (!hadSco && scoNow) 180L else 0L
+
+      mainHandler.postDelayed(
+          {
+            if (epoch != listenEpoch || userCancelled) return@postDelayed
+            playTone(ToneGenerator.TONE_PROP_BEEP)
+            _state.update {
+              it.copy(
+                  isListening = true,
+                  isVadArmed = false,
+                  partialTranscript = "Recording high-accuracy audio...",
+                  error = null,
+              )
+            }
+            val recorder = DirectAudioRecorder()
+            directRecorder = recorder
+            val t =
+                Thread(
+                    {
+                      val wav =
+                          recorder.recordWav(useCommunicationSource = scoNow) { lvl ->
+                            _state.update { it.copy(micLevel = lvl) }
+                          }
+                      mainHandler.post {
+                        _state.update {
+                          it.copy(isListening = false, micLevel = 0f, partialTranscript = "")
+                        }
+                        if (epoch == listenEpoch && !userCancelled && wav != null) {
+                          playTone(ToneGenerator.TONE_PROP_ACK)
+                          onCapturedWav(wav)
+                        }
+                      }
+                    },
+                    "IrisDirectAudio",
+                )
+            directRecordThread = t
+            t.start()
+          },
+          settleMs,
+      )
+    }
+  }
+
+  /**
+   * Plays Cloud TTS audio bytes (WAV / MP3) returned by the bridge server over A2DP glasses
+   * speakers (Module 4 M4.3), falling back to Android TextToSpeech if decoding fails.
+   */
+  fun playEncodedSpeech(
+      audioBase64: String,
+      mimeType: String,
+      fallbackText: String,
+      expectFollowUp: Boolean = false,
+  ) {
+    val bytes = runCatching { Base64.decode(audioBase64, Base64.DEFAULT) }.getOrNull()
+    if (bytes == null || bytes.isEmpty()) {
+      speak(fallbackText, expectFollowUp)
+      return
+    }
+
+    val epoch = listenEpoch
+    pendingFollowUp = expectFollowUp
+    recognizerSessionId += 1
+
+    mainHandler.post {
+      if (epoch != listenEpoch || userCancelled) return@post
+      runCatching {
+        speechRecognizer?.cancel()
+        speechRecognizer?.destroy()
+      }
+      speechRecognizer = null
+      _state.update { it.copy(isListening = false, isVadArmed = false, isSpeaking = true) }
+
+      val hadSco = _state.value.bluetoothScoConnected
+      if (hadSco) {
+        clearAudioRoute()
+      }
+
+      val startPlayback = Runnable {
+        if (epoch != listenEpoch || userCancelled) return@Runnable
+        val ext = if (mimeType.contains("mpeg", ignoreCase = true) || mimeType.contains("mp3", ignoreCase = true)) "mp3" else "wav"
+        val outFile = File(appContext.cacheDir, "iris_tts_reply.$ext")
+        runCatching {
+              outFile.writeBytes(bytes)
+              mediaPlayer?.release()
+              val mp =
+                  MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build(),
+                    )
+                    setDataSource(outFile.absolutePath)
+                    setOnCompletionListener { player ->
+                      runCatching { player.release() }
+                      if (mediaPlayer === player) mediaPlayer = null
+                      _state.update { it.copy(isSpeaking = false) }
+                      handleSpeechPlaybackComplete(epoch)
+                    }
+                    setOnErrorListener { player, _, _ ->
+                      runCatching { player.release() }
+                      if (mediaPlayer === player) mediaPlayer = null
+                      _state.update { it.copy(isSpeaking = false) }
+                      speak(fallbackText, expectFollowUp)
+                      true
+                    }
+                    prepare()
+                    if (speechRate != 1.0f || speechPitch != 1.0f) {
+                      runCatching {
+                        playbackParams =
+                            PlaybackParams().setSpeed(speechRate).setPitch(speechPitch)
+                      }
+                    }
+                    start()
+                  }
+              mediaPlayer = mp
+            }
+            .onFailure { err ->
+              Log.w(TAG, "Cloud TTS playback failed, falling back to Android TTS", err)
+              _state.update { it.copy(isSpeaking = false) }
+              speak(fallbackText, expectFollowUp)
+            }
+      }
+
+      if (hadSco) {
+        mainHandler.postDelayed(startPlayback, 260L)
+      } else {
+        startPlayback.run()
+      }
+    }
+  }
+
+  /** Starts bidirectional Gemini Live audio streaming over glasses HFP/SCO or device mic (M4.2). */
+  fun startLiveAudio(
+      scope: CoroutineScope,
+      onPcmChunkBase64: (String) -> Unit,
+  ) {
+    stopListening()
+    stopSpeaking()
+    userCancelled = false
+    val hadSco = _state.value.bluetoothScoConnected
+    val scoNow = routeGlassesScoIfAvailable()
+    val settleMs = if (!hadSco && scoNow) 200L else 0L
+    mainHandler.postDelayed(
+        {
+          if (userCancelled) return@postDelayed
+          _state.update { it.copy(isLiveStreaming = true, isListening = true, error = null) }
+          playTone(ToneGenerator.TONE_PROP_BEEP)
+          liveEngine.start(
+              scope = scope,
+              useCommunicationRoute = scoNow,
+              onPcmChunkBase64 = onPcmChunkBase64,
+              onMicLevel = { lvl -> _state.update { it.copy(micLevel = lvl) } },
+          )
+        },
+        settleMs,
+    )
+  }
+
+  fun enqueueLiveSpeakerPcm(pcmBase64: String, sampleRate: Int = 24_000) {
+    liveEngine.enqueueSpeakerPcm(pcmBase64, sampleRate)
+  }
+
+  fun clearLiveSpeakerQueue() {
+    liveEngine.clearSpeakerQueue()
+  }
+
+  fun stopLiveAudio() {
+    liveEngine.stop()
+    clearAudioRoute()
+    _state.update { it.copy(isLiveStreaming = false, isListening = false, micLevel = 0f) }
   }
 
   fun speak(text: String, expectFollowUp: Boolean = false) {
@@ -275,6 +492,11 @@ class IrisAudioController(
   private fun stopSpeakingInternal() {
     pendingFollowUp = false
     tts?.stop()
+    runCatching {
+      mediaPlayer?.stop()
+      mediaPlayer?.release()
+    }
+    mediaPlayer = null
     _state.update { it.copy(isSpeaking = false) }
   }
 
@@ -571,12 +793,20 @@ class IrisAudioController(
     recognizerSessionId += 1
     continuousLoop = false
     pendingFollowUp = false
+    directRecorder?.cancel()
+    directRecordThread?.interrupt()
+    liveEngine.stop()
     mainHandler.post {
       speechRecognizer?.destroy()
       speechRecognizer = null
       tts?.stop()
       tts?.shutdown()
       tts = null
+      runCatching {
+        mediaPlayer?.stop()
+        mediaPlayer?.release()
+      }
+      mediaPlayer = null
       clearAudioRoute()
     }
   }
