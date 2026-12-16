@@ -298,10 +298,12 @@ private fun VoiceActionCard(
   ) {
     Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       if (state.audio.partialTranscript.isNotBlank()) {
+        val text = state.audio.partialTranscript
+        val isHint = text.startsWith("Say \"")
         Text(
-            "Hearing: \"${state.audio.partialTranscript}\"",
+            if (isHint) text else "Hearing: \"$text\"",
             style = MaterialTheme.typography.bodyMedium,
-            color = IrisDarkColors.primary,
+            color = if (isHint) Color(0xFFFBBF24) else IrisDarkColors.primary,
         )
       } else if (state.audio.isFollowUpWindow) {
         Text(
@@ -311,11 +313,11 @@ private fun VoiceActionCard(
         )
       } else if (state.isSending) {
         Text("Thinking...", style = MaterialTheme.typography.bodyMedium, color = IrisDarkColors.secondary)
-      } else if (state.audio.isVadArmed) {
+      } else if (state.audio.isVadArmed || state.audio.isListening) {
         val level = maxOf(state.audio.micLevel, state.glasses.pcmRmsLevel)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
-              if (state.glasses.nativeAudioActive) "VAD Armed (Glasses 16kHz PCM)" else "VAD Armed (Silent)",
+              "Listening (${state.listenMode.label})",
               style = MaterialTheme.typography.labelMedium,
               color = IrisDarkColors.secondary,
           )

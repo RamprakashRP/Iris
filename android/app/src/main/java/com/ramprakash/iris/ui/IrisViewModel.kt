@@ -40,7 +40,7 @@ data class IrisUiState(
     val wakeWord: String = "hey iris",
     val listenMode: ListenMode = ListenMode.PUSH_TO_TALK,
     val pocketServiceEnabled: Boolean = false,
-    val autoFollowUpEnabled: Boolean = true,
+    val autoFollowUpEnabled: Boolean = false,
     val hardwareButtonsEnabled: Boolean = true,
     val nativePcmAudioEnabled: Boolean = false,
     val isSending: Boolean = false,

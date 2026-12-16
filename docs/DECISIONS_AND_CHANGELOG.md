@@ -4,6 +4,27 @@
 
 ---
 
+## Log Entry #21 — Replace Pipe/AudioRecord Handoff with Epoch-Guarded Direct SpeechRecognizer
+**Date:** 2026-12-15  
+**Trigger:** Field testing found 3 issues: `Tap / Button` unexpectedly auto-listened (`Auto Follow-Up` default + unguarded callbacks), `Hey Iris` showed partial text then ignored/restarted, and `Hands-Free` chopped `"what is 8+8"` to `"what"`/`"what's in"`.
+
+### Changes Made
+- Rewrote `android/app/src/main/java/com/ramprakash/iris/audio/IrisAudioController.kt`:
+  - Removed the `AudioRecord` / `EXTRA_AUDIO_SOURCE` pipe that caused premature `onEndOfSpeech()` mid-sentence cutoffs.
+  - Switched all 3 modes (`Tap / Button`, `Hey Iris`, `Hands-Free`) to direct-mic `SpeechRecognizer` with `MIN_INPUT_MS = 2500L`, `SILENCE_MS = 2200L`, and `EXTRA_BIASING_STRINGS`.
+  - Added `listenEpoch` guard on every delayed restart and TTS completion callback so switching to `Tap / Button` or tapping `Stop` never leaves a stale listening loop alive.
+  - Added `"hey sire"`, `"hey cyrus"`, `"sire"`, `"cyrus"` start-anchored wake aliases and clearer `"Say ... first"` feedback.
+- Updated `android/app/src/main/java/com/ramprakash/iris/ui/IrisViewModel.kt`:
+  - Changed `autoFollowUpEnabled` default to `false` so `Tap / Button` strictly only listens when tapped (user can opt into Auto Follow-Up via toggle).
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Direct-Mic SpeechRecognizer** | Direct mic with `MIN_INPUT_MS = 2500L` + `SILENCE_MS = 2200L` | `AudioRecord` + `EXTRA_AUDIO_SOURCE` pipe | Samsung `SpeechRecognizer` fired premature `onEndOfSpeech()` on pipe buffering, chopping `"what is 8+8"` to `"what"` and clipping wake words. Direct mic captures full sentences cleanly with zero handoff loss. |
+| **Epoch-Guarded Lifecycle** | `listenEpoch` token + `autoFollowUpEnabled = false` default | Unversioned `postDelayed` callbacks | Ensures `Tap / Button` never auto-starts listening unless the user taps Talk or explicitly enables Auto Follow-Up. |
+
+---
+
 ## Log Entry #20 — 16x Latency Fix (`thinkingLevel: "MINIMAL"`) & SCO-to-A2DP TTS Settle Delay
 **Date:** 2026-12-14  
 **Trigger:** User reported all modes showed recognized text with apparent "no output"; live timing benchmark showed `gemini-3.5-flash-lite` spent `10,049 ms` in default thinking mode for `"hi"` (dropping to `599 ms` with `thinkingLevel: "MINIMAL"`), and Bluetooth SCO -> A2DP switching had `0ms` settle delay before `tts.speak()`.
