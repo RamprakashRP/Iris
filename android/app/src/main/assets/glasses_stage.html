@@ -478,6 +478,41 @@
           headMesh.castShadow = true;
           headMesh.receiveShadow = true;
 
+          // Apply a smooth parabolic closed-lip smile + relax resting frown creases before normals
+          const pos = headMesh.geometry.attributes.position;
+          const x0 = -0.087;
+          for (let i = 0; i < pos.count; i++) {
+            let x = pos.getX(i);
+            let y = pos.getY(i);
+            let z = pos.getZ(i);
+            if (z > 1.55 && y > 0.20 && y < 1.42) {
+              const dx = x - x0;
+              const adx = Math.abs(dx);
+              const lipVertW = Math.exp(-Math.pow((y - 0.64) / 0.21, 2));
+              const outerTaper = adx <= 0.44 ? 1.0 : Math.exp(-Math.pow((adx - 0.44) / 0.26, 2));
+              // Parabolic lip curve rising continuously from 0 at center to full curl at mouth corners
+              const arcT = Math.pow(Math.min(1, adx / 0.44), 1.65) * outerTaper * lipVertW;
+
+              // Smooth out resting downward frown crease below lip corners
+              const frownSoften =
+                Math.exp(-Math.pow((adx - 0.42) / 0.16, 2)) *
+                Math.exp(-Math.pow((y - 0.50) / 0.12, 2));
+
+              // Gentle cheekbone warmth under outer eyes
+              const cheekW =
+                Math.exp(-Math.pow((adx - 0.58) / 0.30, 2)) *
+                Math.exp(-Math.pow((y - 1.08) / 0.24, 2));
+
+              const sgn = dx >= 0 ? 1 : -1;
+              x += sgn * arcT * 0.055;
+              y += arcT * 0.27 + cheekW * 0.045;
+              z += -arcT * 0.04 + frownSoften * 0.05 + cheekW * 0.035;
+              pos.setXYZ(i, x, y, z);
+            }
+          }
+          pos.needsUpdate = true;
+          headMesh.geometry.computeVertexNormals();
+
           const s = 0.38;
           headMesh.scale.setScalar(s);
           // Shift X by +0.087*s to center exact nose/ear midpoint (raw scan sits at x = -0.087)
@@ -585,10 +620,11 @@
       caseObj.caseLedMat.emissiveIntensity = caseLedPulse;
       caseObj.caseLedMat.emissive.setHex(p < 0.35 ? 0xf59e0b : 0x34d399);
 
-      // 2) Simultaneous hinged temple folding during 360 spin (0.18..0.85)
+      // 2) Simultaneous hinged temple folding during 360 spin (0.18..0.85), plus subtle ~3° splay to hug ears cleanly
       const foldT = 1 - Math.min(1, Math.max(0, (p - 0.18) / 0.67));
-      glasses.leftArmPivot.rotation.y = -foldT * 1.54;
-      glasses.rightArmPivot.rotation.y = foldT * 1.49;
+      const wearSplay = smoothWear * 0.052;
+      glasses.leftArmPivot.rotation.y = -foldT * 1.54 + wearSplay;
+      glasses.rightArmPivot.rotation.y = foldT * 1.49 - wearSplay;
 
       // 3) Clean turntable 360 spin ONLY once glasses clear the case rim (0.22..0.92)
       const spinWindow = Math.min(1, Math.max(0, (caseT - 0.20) / 0.72));
@@ -606,7 +642,7 @@
       // Vertical rise straight out of cradle (0..1), then glide snugly onto LeePerrySmith nose bridge (1..2)
       const dockY = -0.92;
       const floatY = 0.24 + Math.sin(t * 1.5) * 0.04 * (1 - smoothWear * 0.8);
-      const wearY = 0.342;
+      const wearY = 0.348;
 
       const riseWeight = Math.min(1, Math.max(0, (caseT - 0.15) / 0.65));
       const smoothRise = riseWeight * riseWeight * (3 - 2 * riseWeight);
@@ -618,17 +654,17 @@
 
       const dockZ = -0.08;
       const floatZ = 0.34;
-      const wearZ = 0.11;
+      const wearZ = 0.114;
       const glassesZ =
         p <= 1
           ? dockZ + (floatZ - dockZ) * smoothRise
           : floatZ + (wearZ - floatZ) * smoothWear + Math.sin(smoothWear * Math.PI) * 0.34;
 
-      // Scale 0.56 tucked cleanly inside case -> 0.94 showcase -> 0.505 tailored to LeePerrySmith temples/ears
+      // Scale 0.56 tucked cleanly inside case -> 0.94 showcase -> 0.468 (~7.5% tighter tailored face fit)
       const glassesScale =
         p <= 1
           ? 0.56 + (0.94 - 0.56) * smoothRise
-          : 0.94 + (0.505 - 0.94) * smoothWear;
+          : 0.94 + (0.468 - 0.94) * smoothWear;
 
       glasses.root.position.set(0, glassesY, glassesZ);
       glasses.root.scale.setScalar(glassesScale);

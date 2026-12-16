@@ -4,6 +4,22 @@
 
 ---
 
+## Log Entry #39 — Subtle Parabolic Smile Sculpt & Tailored `0.468x` Wayfarer Fit
+**Date:** 2026-12-16  
+**Trigger:** User liked the `LeePerrySmith.glb` human bust and asked for a friendlier smiling expression plus 5–10% smaller Wayfarer sizing for a tighter facial fit.
+
+### Changes Made
+- **`glasses_stage.html`:**
+  - Applied a vertex-space closed-lip smile sculpt on `LeePerrySmith.glb` (`pos.needsUpdate = true` + `computeVertexNormals()`): parabolic upward corner arc (`(adx / 0.44)^1.65`) along `y = 0.64`, relaxation of resting downward corner creases (`frownSoften`), and subtle cheekbone lift (`cheekW`).
+  - Reduced `Wearing` frame scale by ~7.3% (`0.505 -> 0.468`, seated at `wearY = 0.348, wearZ = 0.114`) and added a subtle `0.052 rad` (~3°) outward temple-hinge splay when worn (`wearSplay`) so the front frame sits snugly inside the brow width while both temples clear the temples cleanly and hook onto the 3D ears.
+
+### Decisions & Rationale
+| Decision | Chosen Option | Alternatives Considered | Why |
+|---|---|---|---|
+| **Vertex Parabolic Smile + `0.052 rad` Temple Splay** | Runtime `BufferAttribute` parabolic mouth-corner curl + `0.468x` scale + `~3°` temple splay | Leaving frames wide (`0.505x`) or aggressive jaw deformation | Achieves a tighter, natural Ray-Ban fit across the brow without temple-cheek clipping, and softens the scanned head's stern expression into a friendly closed-lip smile without uncanny mesh tearing. |
+
+---
+
 ## Log Entry #38 — Replace Procedural Head with Downloaded 3D Human Scan (`LeePerrySmith.glb`) & Measure-Fit Wayfarer Placement
 **Date:** 2026-12-16  
 **Trigger:** User requested downloading a real 3D human model first to eliminate procedural sphere anatomy flaws, then seating the Wayfarer glasses accurately onto the face.
