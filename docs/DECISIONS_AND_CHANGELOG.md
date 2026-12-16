@@ -4,6 +4,20 @@
 
 ---
 
+## Log Entry #28 — Opt-In Inference Guardrails & Project 1 / Project 2 Persona Boundary
+**Date:** 2026-12-16  
+**Trigger:** Architectural review of Module 4 cost exposure (`M4.1` direct audio, `M4.2` Gemini Live continuous video/audio, `M4.3` Cloud TTS value vs. Android TTS) and `M4.4` ownership once Project 2 (Personal AI Agent) is connected.
+
+### Decisions & Rationale
+| Topic | Decision | Why |
+|---|---|---|
+| **M4.1 Direct Audio (`directAudioEnabled`)** | Keep **OFF by default (`false`)**; strictly opt-in toggle | Sending raw `16 kHz` WAV audio bypasses free Android `SpeechRecognizer` and local `0`-token `LocalFastPath`, costing ~25–32 audio tokens/sec. Reserve only for noisy rooms, accents, or hard-to-spell names. |
+| **M4.2 Gemini Live (`liveActive` / `liveWithVideo`)** | Strictly manual/explicit opt-in (`Live Audio` / `Live + Video` buttons) | Continuous `1fps` JPEG frames (~258 image tokens/sec) plus duplex native audio consume quota rapidly; should never start automatically on launch or wake word. |
+| **M4.3 Cloud TTS Purpose (`ttsProvider`)** | Keep **Android TTS (`0` cost) default**; Cloud TTS optional | Android TTS is free and fast, while `Gemini Cloud TTS` (`gemini-3.8-flash-lite-tts`) / `ElevenLabs` provide noticeably warmer, more human phrasing over A2DP without needing full Gemini Live streaming. |
+| **M4.4 Persona Ownership (Project 1 vs. Project 2)** | **Project 2 owns core personality & memory**; Iris (`P1`) stays thin | Iris (`bridge-server/persona.mjs`) only bridges phrasing presets until Project 2 is wired up; once Project 2 connects, Project 2 owns prompt persona/tone while Iris retains only hardware audio pace (`speechRate`) and TTS/speaker delivery. |
+
+---
+
 ## Log Entry #27 — Module 4: Audio Quality, Cloud TTS, Personas & Gemini Live Multimodal Streaming (M4.1 – M4.4)
 **Date:** 2026-12-16  
 **Trigger:** User requested starting **Module 4** to add direct multimodal audio fallback, Gemini Live bidirectional streaming (~1fps video + native duplex voice), pluggable Cloud TTS, and customizable conversational persona/phrasing.
